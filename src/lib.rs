@@ -1,3 +1,28 @@
+//! QGenesis Crypto reserves its public API for reviewed cryptographic primitives.
+//!
+//! There are currently no public primitives. Internal operations accept only
+//! non-sensitive data and have no constant-time guarantee.
+//!
+//! Neither implementation module is accessible to downstream crates.
+//!
+//! ```compile_fail,E0603
+//! use qgenesis_crypto::math;
+//! ```
+//!
+//! ```compile_fail,E0603
+//! use qgenesis_crypto::bitops;
+//! ```
+
+#![no_std]
 #![forbid(unsafe_code)]
 
-pub mod math;
+mod bitops;
+mod math;
+
+// Pin the M01 and M02 signatures until the first primitive consumes them.
+const _: fn(u64, u64, u64) -> Option<u64> = math::checked_mod_add;
+const _: fn(i64, i64) -> Option<i64> = math::mod_norm;
+
+#[cfg(test)]
+#[path = "../tests/internal/mod.rs"]
+mod tests;

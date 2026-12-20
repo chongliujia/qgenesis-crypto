@@ -1,0 +1,2 @@
+tests/vectors/*.txt text eol=lf
+tests/vectors/SHA256SUMS text eol=lf

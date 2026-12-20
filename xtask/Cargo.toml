@@ -1,0 +1,28 @@
+# The verifier owns its lockfile. The library workspace must remain dependency-free.
+[workspace]
+resolver = "3"
+
+[package]
+name = "qgenesis-xtask"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+license = "MIT"
+publish = false
+
+[dependencies]
+serde_json = "=1.0.157"
+toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+indexing_slicing = "deny"

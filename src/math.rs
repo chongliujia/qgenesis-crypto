@@ -1,39 +1,27 @@
-pub fn mod_add(a: u64, b: u64, q: u64) -> u64 {
-    assert!(q > 0);
-    ((a as u128 + b as u128) % q as u128) as u64
+//! Modular arithmetic for non-sensitive inputs. Timing may depend on operands.
+
+use core::num::NonZeroU128;
+
+/// Returns the canonical residue of the full sum of `a` and `b` modulo `q`.
+///
+/// Returns `None` only for a zero modulus. Neither operand needs prior
+/// reduction. Uses fixed-width arithmetic without heap allocation.
+#[must_use]
+pub(crate) fn checked_mod_add(a: u64, b: u64, q: u64) -> Option<u64> {
+    let modulus = NonZeroU128::new(u128::from(q))?;
+    // The sum needs at most 65 bits. Its residue is strictly below q <= u64::MAX.
+    let sum = u128::from(a) + u128::from(b);
+    u64::try_from(sum % modulus).ok()
 }
 
-pub fn mod_sub(a: u64, b: u64, q: u64) -> u64 {
-    assert!(q > 0);
-
-    let a = a as u128 % q as u128;
-    let b = b as u128 % q as u128;
-    let q = q as u128;
-
-    ((a + q - b) % q) as u64
-}
-
-pub fn mod_mul(a: u64, b: u64, q: u64) -> u64 {
-    assert!(q > 0);
-    ((a as u128 * b as u128) % q as u128) as u64
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_mod_add() {
-        assert_eq!(mod_add(17, 9, 5), 1);
+/// Returns the unique residue of `a` in `0..q`, or `None` when `q <= 0`.
+///
+/// Accepts the entire signed input range and uses no heap allocation.
+#[must_use]
+pub(crate) fn mod_norm(a: i64, q: i64) -> Option<i64> {
+    if q <= 0 {
+        return None;
     }
-
-    #[test]
-    fn test_mod_sub() {
-        assert_eq!(mod_sub(3, 7, 5), 1);
-    }
-
-    #[test]
-    fn test_mod_mul() {
-        assert_eq!(mod_mul(7, 8, 5), 1);
-    }
+    // Positive q rules out both division by zero and i64::MIN % -1.
+    Some(a.rem_euclid(q))
 }
