@@ -1,55 +1,118 @@
 # QGenesis Crypto
 
-用 Rust 构建后量子密码库。当前只包含处理非敏感数据的内部模块。
-尚未实现密钥封装或签名，禁止用于真实密钥或资产。
+QGenesis Crypto is a Rust library in early development for post-quantum key
+encapsulation and digital signatures. The core uses Rust 2024 Edition and `no_std`,
+forbids unsafe code, and has no third-party dependencies.
 
-## 模块与兼容性
+> [!WARNING]
+> **Do not use this project with real keys, secrets, or assets.**
+> The library currently has no public API or production cryptographic primitives.
+> Independent security review and release approval are pending.
 
-| 章节 | 内部模块 | 契约 |
-| --- | --- | --- |
-| [Chapter 001 §6.3](https://chongliujia.github.io/posts/qgenesis-crypto-chapter-001/) | `math` | [非敏感整数模加与规范余数](specs/001-modular-arithmetic.md) |
-| [Chapter 002 §4](https://chongliujia.github.io/posts/qgenesis-crypto-chapter-002/) | `bitops` | [64 位字的位索引与单比特掩码](specs/002-bit-operations.md) |
+## Getting started
 
-**破坏性变更**　`qgenesis_crypto::math` 已改为私有模块。请移除对该路径的外部依赖。
-目前没有公开 API。只有通过规范核对和安全评审的成熟密码学原语才会对外开放，
-详见 [ADR 0002](docs/adr/0002-internal-modules.md)。
+Install [rustup](https://rustup.rs/) and a system linker. From the repository
+root, run the core tests with the [pinned Rust 1.100.1 toolchain](rust-toolchain.toml).
 
-## 本地验证
-
-项目的库、测试和工程检查逻辑均用 Rust 编写。仅编译或测试核心库时，
-准备 Rust 1.100.1 和系统链接器，在仓库根目录运行 `cargo test --frozen`。
-核心测试没有第三方依赖，也不需要另行安装验证工具。
-
-完整验证平台为 Linux x86_64。准备 rustup、系统链接器、Git、curl、tar、
-gzip 和 sha256sum。在仓库根目录执行以下命令。
-
-```bash
+```sh
 rustup show active-toolchain
+cargo test --frozen
+```
+
+To reproduce the Chapter 003 example, run `cargo test --frozen hamming_tests`.
+The messages `abc` and `abb` differ by one bit. Their precomputed SHA3-256
+digests differ by 135 bits. The tests compare the [stored bytes](tests/internal/hamming.rs)
+and check all 65,536 single-byte pairs against a separate bit-by-bit calculation.
+They require no local hash implementation or OpenSSL installation.
+
+## Implementation status
+
+All current operations accept **non-sensitive inputs only**. The linked chapter
+articles and internal specifications are in Chinese.
+
+| Chapter | Internal module | Implemented behavior |
+| --- | --- | --- |
+| [001 §6.3](https://chongliujia.github.io/posts/qgenesis-crypto-chapter-001/) | `math` | [Checked modular addition and canonical remainders](specs/001-modular-arithmetic.md) |
+| [002 §4](https://chongliujia.github.io/posts/qgenesis-crypto-chapter-002/) | `bitops` | [Validated bit positions and single-bit masks for 64-bit words](specs/002-bit-operations.md) |
+| 003 §2 | `bitops` | [Hamming distance between equal-length byte strings](specs/003-hamming-distance.md) |
+
+**Breaking change** — `qgenesis_crypto::math` is now private. Downstream code
+must remove imports of this module. There is no public replacement. See
+[ADR 0002](docs/adr/0002-internal-modules.md) for the public API policy.
+
+## Roadmap
+
+The next two chapters cover [FIPS 202](https://csrc.nist.gov/pubs/fips/202/final).
+Both are at the design stage.
+
+1. [Chapter 004](specs/004-keccak-f1600.md) specifies the `Keccak-f[1600]`
+   permutation, state layout, and round-by-round verification.
+2. [Chapter 005](specs/005-sha3-shake.md) builds on that permutation to define
+   byte-oriented SHA-3 and SHAKE interfaces, padding, and output handling.
+
+Later work includes lattice arithmetic, [ML-KEM](https://csrc.nist.gov/pubs/fips/203/final),
+[ML-DSA](https://csrc.nist.gov/pubs/fips/204/final), and
+[SLH-DSA](https://csrc.nist.gov/pubs/fips/205/final). Operations that handle secrets
+require their own threat models and verification under
+[ADR 0004](docs/adr/0004-secret-handling.md).
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| [`src/`](src/) | One library crate with private modules, no heap allocation, and no I/O or FFI |
+| [`specs/`](specs/) | Input domains, failure behavior, resource bounds, and acceptance criteria |
+| [`tests/internal/`](tests/internal/) | Tests of the same private implementations used in normal builds |
+| [`tests/vectors/`](tests/vectors/README.md) | Frozen reference data, provenance, and checksums |
+| [`xtask/`](xtask/) | Separate Rust workspace for verification tools, with its own lockfile |
+| [`docs/adr/`](docs/adr/) | Architecture decisions and criteria for changing the workspace |
+
+The [differential tests](tests/internal/differential.rs) check both the core
+and independent Rust calculations against 7,028 arithmetic cases and 64 masks.
+Verification never regenerates expected values from the implementation under test.
+
+## Full verification
+
+The full workflow targets **Linux x86_64**. In addition to rustup and a linker,
+install Git, curl, tar, gzip, and sha256sum. Run these commands from the repository root.
+
+```sh
 cargo xtask bootstrap
 cargo xtask verify
 cargo xtask audit
 ```
 
-首次安装需要联网。`bootstrap` 获取独立工具的锁定依赖，校验 cargo-nextest
-与 cargo-deny 的固定发布包，将二者安装在 `target/tools/`。
-根目录执行 `cargo clean` 后需要重新运行 `bootstrap`。
+| Command | What it does |
+| --- | --- |
+| `cargo xtask bootstrap` | Fetches locked tooling dependencies, verifies pinned archives, and installs cargo-nextest and cargo-deny under `target/tools/`. Requires network access. Repeat after `cargo clean`. |
+| `cargo xtask fast` | Checks all core targets and features during development. |
+| `cargo xtask policy` | Checks workspace rules, vector digests, negative tests for the gates, and dependency bans, licenses, and sources. |
+| `cargo xtask verify` | Runs policy checks, formatting, Clippy, debug and release tests, documentation builds, and visibility doctests. Runs offline after bootstrap. |
+| `cargo xtask audit` | Updates RustSec advisories online, checks both workspaces, and records the advisory database revision. |
 
-- `cargo xtask fast` 快速编译检查核心库。单独运行 `cargo xtask policy` 可检查
-  工作区规则、向量摘要、门禁反例和两个工作区的依赖来源及许可证。
-- `cargo xtask verify` 包含上述检查、两个工作区的格式与 Clippy 检查、核心库
-  debug 和 release 测试、文档及外部可见性验证。安装完成后可离线运行。
-- `cargo xtask audit` 联网更新 RustSec 公告，审查两个工作区并记录公告库提交。
+The [CI workflow](.github/workflows/verify.yml) runs verification and audit on
+pull requests and pushes to `main`. Passing these checks does not establish
+constant-time behavior, certification, or production readiness.
 
-## 独立验证
+## Contributing
 
-[历史参考向量](tests/vectors/README.md)保留了原任意精度整数模型给出的
-7,028 组数学样本与 64 个掩码。[差分测试](tests/internal/differential.rs)
-分别将实现和另一套 Rust 计算方法与这些答案比较。检查命令不会覆写向量。
+Read the [engineering rules](AGENTS.md) and the relevant specification first.
+Add regression tests, register required tests in the
+[test inventory](xtask/src/inventory.rs), and describe how expected results
+were obtained. Flag changes to specifications, reference data, assertions,
+and verification policy for separate review.
 
-## 工程范围
+See [ADR 0001](docs/adr/0001-workspace.md) for criteria for splitting the
+crate and [ADR 0003](docs/adr/0003-rust-verification.md) for the verification
+tooling boundary. The author also describes the
+[engineering approach](https://chongliujia.github.io/posts/ai-native-high-assurance-rust-engineering/) in Chinese.
 
-遵循[高可信 Rust 工程范式](https://chongliujia.github.io/posts/ai-native-high-assurance-rust-engineering/)。
-核心库使用 Rust 2024 Edition 和 `no_std`，禁止 unsafe，无第三方 crate。
-独立工具只直接依赖锁定的 TOML 和 JSON 解析库，见 [ADR 0003](docs/adr/0003-rust-verification.md)。
-拆分条件见 [ADR 0001](docs/adr/0001-workspace.md)。
-[工程规范](AGENTS.md)约束日常开发，[安全边界](SECURITY.md)列明发布前缺少的证据。
+## Security
+
+Report vulnerabilities privately to the maintainer using synthetic examples.
+Keep real credentials and key material out of issues, logs, and reports.
+See [SECURITY.md](SECURITY.md) for the threat model and release requirements.
+
+## License
+
+[MIT](LICENSE) © 2026 Chongliu Jia

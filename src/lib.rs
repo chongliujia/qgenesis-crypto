@@ -23,6 +23,9 @@ mod math;
 const _: fn(u64, u64, u64) -> Option<u64> = math::checked_mod_add;
 const _: fn(i64, i64) -> Option<i64> = math::mod_norm;
 
+// Chapter 003 measures distances between non-sensitive byte strings.
+const _: fn(&[u8], &[u8]) -> Option<u32> = bitops::hamming;
+
 #[cfg(test)]
 #[path = "../tests/internal/mod.rs"]
 mod tests;

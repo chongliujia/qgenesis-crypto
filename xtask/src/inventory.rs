@@ -15,6 +15,11 @@ const CORE: &[&str] = &[
     "tests::bitops::all_indices_round_trip",
     "tests::bitops::invalid_indices_are_rejected_without_truncation",
     "tests::bitops::masks_partition_the_word",
+    "bitops::hamming_tests::all_byte_pairs_match_bit_comparison",
+    "bitops::hamming_tests::distances_accumulate_across_bytes",
+    "bitops::hamming_tests::unequal_lengths_are_rejected",
+    "bitops::hamming_tests::length_limit_prevents_overflow",
+    "bitops::hamming_tests::chapter_digest_example",
 ];
 
 const GATES: &[&str] = &[
