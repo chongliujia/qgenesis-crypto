@@ -1,4 +1,11 @@
-# QGenesis Crypto
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/v3/mark-on-dark.svg">
+    <img src="docs/brand/v3/mark-on-light.svg" width="216" height="144" alt="QG monogram with nine lattice points and an orbit">
+  </picture>
+</p>
+
+<h1 align="center">QGenesis Crypto</h1>
 
 QGenesis Crypto is a Rust library in early development for post-quantum key
 encapsulation and digital signatures. The core uses Rust 2024 Edition and `no_std`,

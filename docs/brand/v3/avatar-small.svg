@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="-24 -134 648 648" role="img" aria-labelledby="title desc">
+  <title id="title">QGenesis Crypto</title>
+  <desc id="desc">The letters Q and G share a slanted orbit. Nine lattice points sit inside the Q.</desc>
+  <rect x="-24" y="-134" width="648" height="648" fill="#061723"/>
+  <!-- The grid is centred at (170, 185), with steps (36, 0) and (-16, 34). -->
+  <path d="M254.43 93.06 A302 107 -28 0 1 549.34 125.01 M345.57 286.94 A302 107 -28 0 1 50.66 254.99" fill="none" stroke="#B1F8E8" stroke-width="11"/>
+  <path fill="#B1F8E8" d="M557.723 132.243 A142 142 0 0 0 298.898 130.866 A140 140 0 0 1 298.898 249.134 A142 142 0 0 0 568.855 172 H410 V218 H515.636 A92 92 0 1 1 512.046 152.58 Z"/>
+  <g fill="#07D3B0">
+    <circle cx="172" cy="190" r="117" stroke="#07D3B0" stroke-width="50" fill="none"/>
+    <path d="M191 253 H257 L332 343 H266 Z"/>
+  </g>
+  <g fill="#B1F8E8">
+    <circle cx="150" cy="151" r="10.7"/>
+    <circle cx="186" cy="151" r="10.7"/>
+    <circle cx="222" cy="151" r="10.7"/>
+    <circle cx="134" cy="185" r="10.7"/>
+    <circle cx="170" cy="185" r="10.7"/>
+    <circle cx="206" cy="185" r="10.7"/>
+    <circle cx="118" cy="219" r="10.7"/>
+    <circle cx="154" cy="219" r="10.7"/>
+    <circle cx="190" cy="219" r="10.7"/>
+  </g>
+  <circle cx="538.08" cy="25.96" r="20" fill="#FF801F"/>
+</svg>
