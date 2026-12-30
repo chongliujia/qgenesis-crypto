@@ -1,6 +1,7 @@
 //! Chapter 003, H01–H03. No hash implementation is needed for these tests.
 
 use super::{hamming, valid_hamming_lengths};
+use crate::tests::decode_hex;
 
 // Compare corresponding digits in base two, without XOR or population count.
 fn bit_distance(mut a: u8, mut b: u8) -> u32 {
@@ -49,14 +50,15 @@ fn length_limit_prevents_overflow() {
     }
 }
 
+// Raw OpenSSL 3.5.9 SHA3-256 outputs. See specs/003-hamming-distance.md.
+const ABC_DIGEST: [u8; 32] = [
+    0x3a, 0x98, 0x5d, 0xa7, 0x4f, 0xe2, 0x25, 0xb2, 0x04, 0x5c, 0x17, 0x2d, 0x6b, 0xd3, 0x90, 0xbd,
+    0x85, 0x5f, 0x08, 0x6e, 0x3e, 0x9d, 0x52, 0x5b, 0x46, 0xbf, 0xe2, 0x45, 0x11, 0x43, 0x15, 0x32,
+];
+
 #[test]
 fn chapter_digest_example() {
-    // Raw OpenSSL 3.5.9 SHA3-256 outputs. See specs/003-hamming-distance.md.
-    let abc = [
-        0x3a, 0x98, 0x5d, 0xa7, 0x4f, 0xe2, 0x25, 0xb2, 0x04, 0x5c, 0x17, 0x2d, 0x6b, 0xd3, 0x90,
-        0xbd, 0x85, 0x5f, 0x08, 0x6e, 0x3e, 0x9d, 0x52, 0x5b, 0x46, 0xbf, 0xe2, 0x45, 0x11, 0x43,
-        0x15, 0x32,
-    ];
+    let abc = ABC_DIGEST;
     let abb = [
         0xc6, 0x24, 0x32, 0x2c, 0xc2, 0x11, 0x41, 0x48, 0x99, 0x3c, 0x0d, 0xa4, 0x0c, 0x5f, 0x12,
         0xaf, 0xfb, 0x8d, 0x2e, 0xcd, 0x61, 0x88, 0xa7, 0x70, 0x6b, 0x47, 0xea, 0x57, 0xfe, 0x34,
@@ -71,4 +73,39 @@ fn chapter_digest_example() {
     assert_eq!(hamming(b"abc", b"abb"), Some(1));
     assert_eq!(hamming(&abc, &abb), Some(135));
     assert_eq!(hamming(&abb, &abc), Some(135));
+}
+
+#[test]
+fn published_bit_flips() -> Result<(), &'static str> {
+    let data = include_str!("../vectors/hamming.txt");
+    assert_eq!(data.lines().count(), 24);
+    let mut total = 0;
+    for (i, row) in data.lines().enumerate() {
+        let mut fields = row.split(' ');
+        let message = decode_hex::<3>(fields.next().ok_or("missing message")?)?;
+        let digest = decode_hex::<32>(fields.next().ok_or("missing digest")?)?;
+        let expected = fields
+            .next()
+            .ok_or("missing distance")?
+            .parse::<u32>()
+            .map_err(|_| "invalid distance")?;
+        assert!(fields.next().is_none(), "unexpected field in {row}");
+
+        // The published table starts each flip from abc, low bit first per byte.
+        let mut input = *b"abc";
+        *input.get_mut(i / 8).ok_or("extra row")? ^= 1 << (i % 8);
+        assert_eq!(message, input, "wrong message for bit {i}");
+        assert_eq!(hamming(b"abc", &message), Some(1), "message bit {i}");
+        let reference: u32 = ABC_DIGEST
+            .iter()
+            .zip(&digest)
+            .map(|(&a, &b)| bit_distance(a, b))
+            .sum();
+        assert_eq!(reference, expected, "reference for bit {i}");
+        let actual = hamming(&ABC_DIGEST, &digest).ok_or("digest comparison rejected")?;
+        assert_eq!(actual, expected, "digest for bit {i}");
+        total += actual;
+    }
+    assert_eq!(total, 3_028);
+    Ok(())
 }

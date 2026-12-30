@@ -1,8 +1,46 @@
-//! Validate the library's declared and resolved graph before it can build.
+//! Validate the library's declared and resolved graph and its frozen test vectors.
 
 use crate::{Result, capture};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
+
+// Keep the required files independent of the manifest being verified.
+pub(crate) const VECTORS: &[&str] = &[
+    "tests/vectors/math.txt",
+    "tests/vectors/masks.txt",
+    "tests/vectors/hamming.txt",
+    "tests/vectors/shake256-1600.txt",
+    "tests/vectors/keccak-f1600.txt",
+    "tests/vectors/sha3-shake.txt",
+    "tests/vectors/ntt.txt",
+    "tests/vectors/public-matrix.txt",
+    "tests/vectors/mldsa-format.txt",
+    "tests/vectors/mldsa-verify.txt",
+    "tests/vectors/mldsa-transfer.txt",
+    "tests/vectors/sha2.txt",
+    "tests/vectors/slh-verify.txt",
+    "tests/vectors/mlkem-exchange.txt",
+    "tests/vectors/transfer-signatures.txt",
+    "tests/vectors/sha3-256-interop.txt",
+];
+
+pub(crate) fn sha256_command() -> Command {
+    if cfg!(target_os = "macos") {
+        let mut cmd = Command::new("shasum");
+        cmd.args(["-a", "256"]);
+        cmd
+    } else {
+        Command::new("sha256sum")
+    }
+}
+
+pub fn check_vectors(root: &Path) -> Result<()> {
+    let hashes = capture(sha256_command().args(VECTORS).current_dir(root))?;
+    if hashes != fs::read_to_string(root.join("tests/vectors/SHA256SUMS"))? {
+        return Err("reference vector checksums do not match the frozen manifest".into());
+    }
+    Ok(())
+}
 
 fn read_toml(path: &Path) -> Result<Value> {
     Ok(toml::from_str(&fs::read_to_string(path)?)?)

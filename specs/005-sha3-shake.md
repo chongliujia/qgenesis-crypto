@@ -1,21 +1,23 @@
 # Chapter 005　字节对齐的 SHA-3 与 SHAKE
 
-**设计待评审，尚未实现。** 依赖[第四章的完整置换](004-keccak-f1600.md)。
-本章先实现一次性调用，限定于非敏感的整字节消息、输出和中间状态。
+依据[第五章公开版](https://chongliujia.github.io/posts/qgenesis-crypto-chapter-005/)，
+复用[第四章的完整置换](004-keccak-f1600.md)。
+本章的库内一次性调用限定于非敏感的整字节消息、输出和中间状态。
 库内调用者不能传入任意 rate、后缀、轮数或初始状态。
 
 ## 标准与接口
 
 依据 [FIPS 202，2015 年 8 月版，第 4–6 节和附录 B](https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.202.pdf)。
 [NIST 的勘误](https://csrc.nist.gov/pubs/fips/202/final)修正了附录 B 算法 10
-中十六进制字符的遍历上界，导入样本时按 `i < 2m` 处理。实现前复核标准修订和勘误。
+中十六进制字符的遍历上界，导入样本时按 `i < 2m` 处理。NIST 的修订计划
+不改变此处采用的 2015 年版契约。
 
 私有 `hash` 模块中的 `sha3` 和 `shake` 选择固定实例，委托 `sponge` 管理状态、
 编解码、填充和输出。`sponge` 只调用 `keccak::permute`，不依赖 `math` 或 `bitops`。
 按 [ADR 0002](../docs/adr/0002-internal-modules.md)，章节示例中的公开函数
 仅作为库内契约，不从库根导出。
 
-| 实例 | 计划库内调用 | rate R（字节） | capacity（位） | 域后缀（写入顺序） | 后缀与首个填充位 |
+| 实例 | 库内调用 | rate R（字节） | capacity（位） | 域后缀（写入顺序） | 后缀与首个填充位 |
 | --- | --- | ---: | ---: | --- | --- |
 | SHA3-224 | `sha3_224(&[u8]) -> [u8; 28]` | 144 | 448 | `01` | `0x06` |
 | SHA3-256 | `sha3_256(&[u8]) -> [u8; 32]` | 136 | 512 | `01` | `0x06` |
@@ -39,18 +41,19 @@
    把 `0x80` 异或到位置 `R - 1`，最后置换一次。即使 `t = 0` 也执行此步。
    当 `t = R - 1`，两次异或落在同一字节，合并贡献为 `0x86` 或 `0x9f`。
 3. **挤出。** 直接从最终状态读前 R 字节以内的输出。还有未写入的字节时才再次
-   置换并从头读出。不得读出 capacity。未来的流式接口应让终结操作消耗吸收状态，
-   仅返回可继续读取的状态，禁止挤出后再次吸收。
+   置换并从头读出。不得读出 capacity。[流式接口](016-streaming-shake.md)让终结操作
+   消耗吸收状态，仅返回可继续读取的状态，禁止挤出后再次吸收。
 
 对 n 字节输入和 d 字节输出，吸收需要 `floor(n/R) + 1` 次置换。
 d 为 0 时无需额外置换，否则再执行 `floor((d - 1)/R)` 次。
 例如 SHAKE256 输入 136 字节、输出 137 字节，共调用 3 次置换。
 公式用于验收，遍历时按块推进，避免构造 `8*n`、`n+R` 等可能溢出的长度。
 时间与输入和输出总量成线性关系。除调用方缓冲区和固定摘要外，
-只需一个 200 字节状态、固定宽度标量和置换临时空间，禁止整条消息复制、堆分配和 I/O。
+只需一个 200 字节状态、8 字节的尾部或输出转换临时值、固定宽度标量和置换临时空间，
+禁止整条消息复制、堆分配和 I/O。
 调用方负责限制工作量。实际栈和时延预算待目标平台测量。
 
-## 验收计划
+## 验收
 
 | 编号 | 判据 |
 | --- | --- |
@@ -63,18 +66,26 @@ d 为 0 时无需额外置换，否则再执行 `floor((d - 1)/R)` 次。
 ## 独立样本来源
 
 已核对 [NIST CAVP 字节向量](https://csrc.nist.gov/projects/cryptographic-algorithm-validation-program/secure-hashing)
-的压缩包完整性和文件清单。下列 SHA-256 针对原始 ZIP，尚未把样本纳入仓库或执行符合性测试。
+的压缩包完整性和文件清单。下列 SHA-256 针对原始 ZIP。
 
 | 用途 | 原始包 | SHA-256 |
 | --- | --- | --- |
 | S01、S02、S04 的固定摘要 | [sha-3bytetestvectors.zip](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/sha3/sha-3bytetestvectors.zip) | `cd07701af2e47f5cc889d642528b4bf11f8b6eb55797c7307a96828ed8d8fc8c` |
 | S01–S04 的可扩展输出 | [shakebytetestvectors.zip](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Algorithm-Validation-Program/documents/sha3/shakebytetestvectors.zip) | `debfebc3157b3ceea002b84ca38476420389a3bf7e97dc5f53ea4689a16de4c7` |
 
-导入时记录所取的 `ShortMsg`、`LongMsg` 和 SHAKE `VariableOut` 文件、用例标识、
-转换规则与冻结样本摘要。响应文件的长度以位计。仅选取整字节用例，
-`Len = 0` 时 `Msg = 00` 是占位符，输入为空。对缺少的边界组合另行记录
-独立来源与摘要，不能从待测实现生成答案。将必需测试登记到 `xtask/src/inventory.rs`，
-并按 [ADR 0003](../docs/adr/0003-rust-verification.md)分开评审验收数据和实现。
+[冻结规则](../tests/vectors/README.md)记录了 46 组 NIST 和 15 组 OpenSSL 3.5.9
+样本及转换规则，[摘要清单](../tests/vectors/SHA256SUMS)固定全部 61 组答案。
+[已知答案测试](../tests/internal/fips202.rs)按实例核对输入、输出长度和每个输出字节。
+响应文件中 `Len = 0` 时 `Msg = 00` 是占位符。另对文章开头的空串、单个零字节、
+ASCII `00` 分别用 OpenSSL 3.5.9 的 `dgst -sha3-256` 核对前四字节。
+
+[过程测试](../tests/internal/sponge_core.rs)按位构造六种实例每个合法尾长的填充，
+比较吸收后的 200 字节，并核对 9 种输入长度与 7 种输出长度组合的置换次数。
+用第三章的 24 个消息重算摘要，再将实际 SHAKE256 的五次完整置换和 512 字节输出
+逐项与 NIST 样本比较。`abc` 的第 137 和 169 个输出字节取自冻结的两条 SHAKE 长输出。
+可运行 `cargo test --frozen hash::` 一并检查置换、海绵过程和六个入口。
+按 [ADR 0003](../docs/adr/0003-rust-verification.md)分开评审验收数据、
+[必需测试清单](../xtask/src/inventory.rs)和实现。
 
 本章没有随机源或秘密输入。用于密钥派生、秘密种子扩展等用途之前，须按
 [ADR 0004](../docs/adr/0004-secret-handling.md)另行评审整个调用路径，包括置换、

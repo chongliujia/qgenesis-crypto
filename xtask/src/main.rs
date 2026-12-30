@@ -1,8 +1,15 @@
 //! Project verification entry point. Run from the repository root with cargo xtask.
 
+mod abi;
 mod bootstrap;
+mod evidence;
+mod frames;
+mod interop;
 mod inventory;
 mod policy;
+mod scratch;
+mod transfer;
+mod wire;
 
 use std::{
     env,
@@ -88,12 +95,7 @@ fn deny(audit: bool) -> Result<()> {
 
 fn policy() -> Result<()> {
     policy::check(Path::new("."))?;
-    let hashes = capture(
-        Command::new("sha256sum").args(["tests/vectors/math.txt", "tests/vectors/masks.txt"]),
-    )?;
-    if hashes != fs::read_to_string("tests/vectors/SHA256SUMS")? {
-        return Err("reference vector checksums do not match the frozen manifest".into());
-    }
+    policy::check_vectors(Path::new("."))?;
     inventory::gates()?;
     deny(false)
 }
@@ -127,13 +129,25 @@ fn main() -> Result<()> {
         .ok_or("missing project root")?;
     env::set_current_dir(root)?;
     let mut args = env::args().skip(1);
-    match (args.next().as_deref(), args.next()) {
-        (Some("bootstrap"), None) => bootstrap::install(),
-        (Some("fast"), None) => fast(),
-        (Some("policy"), None) => policy(),
-        (Some("test"), None) => inventory::test(),
-        (Some("verify"), None) => verify(),
-        (Some("audit"), None) => deny(true),
-        _ => Err("usage: cargo xtask <bootstrap|fast|policy|test|verify|audit>".into()),
+    let task = args.next();
+    if task.as_deref() == Some("wire") {
+        return wire::run(&args.take(5).collect::<Vec<_>>());
+    }
+    match (task.as_deref(), args.next().as_deref(), args.next()) {
+        (Some("bootstrap"), None, None) => bootstrap::install(),
+        (Some("fast"), None, None) => fast(),
+        (Some("policy"), None, None) => policy(),
+        (Some("test"), None, None) => inventory::test(),
+        (Some("verify"), None, None) => verify(),
+        (Some("audit"), None, None) => deny(true),
+        (Some("abi"), None, None) => abi::run(),
+        (Some("interop"), selection, None) => interop::run(selection),
+        (Some("evidence"), None, None) => evidence::run(),
+        (Some("frames"), Some(mode), None) => frames::run(mode),
+        (Some("transfer"), Some(mode), None) => transfer::run(mode),
+        _ => Err(
+            "usage: cargo xtask <bootstrap|fast|policy|test|verify|audit|abi|interop|evidence|wire|frames|transfer>"
+                .into(),
+        ),
     }
 }

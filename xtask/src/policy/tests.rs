@@ -56,6 +56,26 @@ fn rejects_missing_lint_inheritance() -> Result<()> {
 }
 
 #[test]
+fn rejects_modified_vectors() -> Result<()> {
+    let dir = fixture("vectors")?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("no project root")?;
+    fs::create_dir_all(dir.0.join("tests/vectors"))?;
+    for file in VECTORS.iter().copied().chain(["tests/vectors/SHA256SUMS"]) {
+        fs::copy(root.join(file), dir.0.join(file))?;
+    }
+    check_vectors(&dir.0)?;
+    for file in VECTORS {
+        let copy = dir.0.join(file);
+        fs::write(&copy, "altered\n")?;
+        assert!(check_vectors(&dir.0).is_err(), "accepted changes to {file}");
+        fs::copy(root.join(file), copy)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn rejects_dev_dependencies() -> Result<()> {
     let dir = fixture("dev")?;
     let helper = dir.0.join("helper");

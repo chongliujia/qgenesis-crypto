@@ -1,48 +1,82 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/brand/v3/mark-on-dark.svg">
-    <img src="docs/brand/v3/mark-on-light.svg" width="240" height="160" alt="QGenesis Crypto logo — QG with a lattice and an orbit">
+    <img src="docs/brand/v3/mark-on-light.svg" width="210" height="140" alt="QGenesis Crypto — QG with a lattice and an orbit">
   </picture>
 </p>
 
 <h1 align="center">QGenesis Crypto</h1>
 
-QGenesis Crypto is a Rust library in early development for post-quantum key
-encapsulation and digital signatures. Its `no_std` core uses Rust 2024, has no
-third-party dependencies, and forbids unsafe code.
+QGenesis Crypto is an experimental Rust library for verifying post-quantum
+signatures, working with ML-KEM encodings, and computing SHA-3 hashes.
+The Rust 2024 core is `no_std`, uses no heap allocation or external
+dependencies, and forbids unsafe code.
 
 > [!WARNING]
-> Use only non-sensitive test data. The library has no public API and has
-> not undergone independent security review. Do not use it in production.
+> Use public test vectors and synthetic data only. The library has no public
+> API, constant-time guarantee, or independent security review. Do not use
+> it with secrets, real transactions, or production traffic.
 
-## Implementation articles (in Chinese)
+## What's implemented
 
-- [Chapter 001 · Modern cryptography and the quantum threat](https://chongliujia.github.io/posts/qgenesis-crypto-chapter-001/)
-- [Chapter 002 · Binary numbers, bitwise operations, and Boolean algebra](https://chongliujia.github.io/posts/qgenesis-crypto-chapter-002/)
-- [Chapter 003 · Cryptographic hashes and the sponge construction](https://chongliujia.github.io/posts/qgenesis-crypto-chapter-003/)
-- [Chapter 004 · The 200-byte state and 24 rounds of `Keccak-f[1600]`](https://chongliujia.github.io/posts/qgenesis-crypto-chapter-004/)
+| Component | Internal Rust implementation |
+| --- | --- |
+| SHA-3 and SHAKE | `Keccak-f[1600]`, all four SHA-3 digest sizes, and streaming SHAKE128 and SHAKE256 |
+| ML-KEM | Public key validation, matrix expansion, and ciphertext encoding and decoding for ML-KEM-512, 768, and 1024 |
+| ML-DSA | Pure-mode signature verification for ML-DSA-44, 65, and 87 |
+| SLH-DSA | Pure-mode signature verification for all 12 SHA2 and SHAKE parameter sets |
 
-## Getting started
+Key generation, signing, encapsulation, and decapsulation in the
+[experiments](docs/labs/) run in separate OpenSSL processes. The Rust core
+does not handle private keys or shared secrets.
 
-Install [rustup](https://rustup.rs/) and a system linker. From the repository
-root, run the core tests with the [pinned Rust toolchain](rust-toolchain.toml).
+## Quick start
+
+Install [rustup](https://rustup.rs/) and a system linker. Run these commands
+from the repository root. Rustup uses the [pinned toolchain](rust-toolchain.toml).
 
 ```sh
 rustup show active-toolchain
 cargo test --frozen
 ```
 
-## Roadmap
+For [offline builds](docs/labs/offline-build.md), install the pinned toolchain
+and its components before disconnecting. `--frozen` keeps Cargo offline,
+but rustup may still try to download missing components. The repository
+includes all [reference vectors](tests/vectors/README.md).
 
-The next milestone is [SHA-3 and SHAKE](specs/005-sha3-shake.md). After
-independent review, SHA3-256 is the first candidate for a public Rust API
-and bindings for C, Python, and Go. Longer-term goals include ML-KEM,
-ML-DSA, and SLH-DSA.
+For a focused example, verify one synthetic transaction with ML-DSA and
+SLH-DSA, then check that changing the amount or context invalidates the
+signature.
+
+```sh
+cargo test --frozen --lib tests::transfer_signatures
+```
+
+## Development tools
+
+The separate [xtask workspace](xtask/) has its own lockfile. The first run
+may need network access to fetch its dependencies. The commands below
+run on macOS and Linux.
+
+| Command | Purpose |
+| --- | --- |
+| `cargo xtask fast` | Check all core targets |
+| `cargo xtask abi` | Model C buffer lengths, null pointers, and overlapping ranges using integer offsets |
+| `cargo xtask interop` | Check the Rust implementation and three external SHA3-256 references against 241 known answers each |
+| `cargo xtask evidence` | Write a local JSON report with source, toolchain, vector, and release-build artifact details to stdout |
+
+The optional [reference checks](specs/028-reference-replay.md) use a C11
+compiler with OpenSSL 3 development files, Python 3.8+, and Go 1.25+.
+Set `OPENSSL_DIR` to the OpenSSL installation prefix if needed. To run
+just one check, append `rust`, `c`, `python`, or `go` to `cargo xtask interop`.
+The external programs call OpenSSL or their standard libraries.
+QGenesis does not ship language bindings.
 
 ## Verification
 
-Full verification targets **Linux x86_64** and requires Git, curl, tar, gzip,
-and sha256sum in addition to the Rust toolchain and linker.
+The full verification suite targets **Linux x86_64**. It requires Git,
+curl, tar, gzip, and sha256sum in addition to the Rust toolchain and linker.
 
 ```sh
 cargo xtask bootstrap
@@ -50,27 +84,23 @@ cargo xtask verify
 cargo xtask audit
 ```
 
-`bootstrap` downloads and verifies pinned tools. `verify` runs offline and
-checks repository policy, [reference vectors](tests/vectors/README.md),
-formatting, Clippy, debug and release tests, and documentation.
-`audit` updates RustSec advisories and checks both workspaces online.
+`bootstrap` downloads and verifies the pinned tools. `verify` runs offline
+and checks dependency policy, vector checksums, the required test inventory,
+formatting, Clippy, debug and release tests, and documentation. `audit`
+updates RustSec advisories and checks both workspaces online.
 
 ## Contributing
 
 Read the [engineering rules](AGENTS.md), [specifications](specs/), and
-[architecture decisions](docs/adr/) before making changes. Run
-`cargo xtask fast` during development and register required tests in the
-[test inventory](xtask/src/inventory.rs).
-
-If you previously imported `qgenesis_crypto::math`, remove that import.
-The module is now [private](docs/adr/0002-internal-modules.md) and has no
-public replacement.
+[architecture decisions](docs/adr/). Add regression tests for changed
+behavior and register required tests in the [inventory](xtask/src/inventory.rs).
+Keep changes to acceptance criteria separate for review.
 
 ## Security
 
-Report vulnerabilities privately using synthetic examples. Keep keys and
-credentials out of reports. See the [security policy](SECURITY.md) for the
-threat model and release requirements.
+Report security issues privately using synthetic examples. Never include
+keys or credentials. See the [security policy](SECURITY.md) for the threat
+model and release requirements.
 
 ## License
 
