@@ -222,23 +222,23 @@ fn external(name: &str, batch: &Batch) -> Result<()> {
     Ok(())
 }
 
-fn rust_passed(report: &str) -> bool {
+fn matched_test(report: &str, name: &str) -> bool {
     report
         .lines()
-        .any(|line| line == format!("test {RUST_TEST} ... ok"))
+        .any(|line| line == format!("test {name} ... ok"))
         && report
             .lines()
             .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;"))
 }
 
-fn internal() -> Result<()> {
+pub(super) fn exact_test(name: &str) -> Result<()> {
     build(
         "Rust test compilation",
         Command::new("cargo").args(["test", "--frozen", "--lib", "--no-run"]),
     )?;
     let output = Command::new("cargo")
         .args([
-            "test", "--frozen", "--lib", RUST_TEST, "--", "--exact", "--color", "never",
+            "test", "--frozen", "--lib", name, "--", "--exact", "--color", "never",
         ])
         .stderr(Stdio::inherit())
         .output()?;
@@ -246,8 +246,8 @@ fn internal() -> Result<()> {
     if !output.status.success() {
         return Err(format!("Rust test execution {}\n{report}", output.status).into());
     }
-    if !rust_passed(report) {
-        return Err("missing successful Rust P01 test".into());
+    if !matched_test(report, name) {
+        return Err(format!("missing successful Rust test: {name}").into());
     }
     Ok(())
 }
@@ -271,7 +271,7 @@ pub(super) fn run(selected: Option<&str>) -> Result<()> {
         .filter(|&name| selected.is_none_or(|s| s == name))
     {
         if name == "rust" {
-            internal()?;
+            exact_test(RUST_TEST)?;
             println!("rust (internal)  {ROWS}/{ROWS} SHA3-256 answers");
         } else {
             external(name, &batch).map_err(|e| format!("{name}: {e}"))?;
@@ -368,14 +368,15 @@ mod tests {
         let ok = format!(
             "test {RUST_TEST} ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured"
         );
-        assert!(rust_passed(&ok));
+        assert!(matched_test(&ok, RUST_TEST));
+        assert!(!matched_test(&ok, "another_case"));
         for bad in [
             ok.replace(RUST_TEST, "other"),
             ok.replace("1 passed", "0 passed"),
             ok.replace("0 ignored", "1 ignored"),
             ok.replace("... ok", "... FAILED"),
         ] {
-            assert!(!rust_passed(&bad));
+            assert!(!matched_test(&bad, RUST_TEST));
         }
     }
 }

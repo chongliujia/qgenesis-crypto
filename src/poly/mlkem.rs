@@ -2,6 +2,9 @@
 
 pub(crate) mod exchange;
 pub(crate) mod key;
+pub(crate) mod preflight;
+pub(crate) mod recipient;
+mod spki;
 
 use super::{Coefficients, Poly3329, ntt::matrix::MlKem};
 
@@ -58,6 +61,16 @@ pub(crate) struct Packed<'a> {
     width: Width,
 }
 
+/// FIPS 203 Table 3. Only public lengths, never key or shared-secret contents.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct Sizes {
+    pub(crate) ek: usize,
+    pub(crate) expanded_dk: usize,
+    pub(crate) ciphertext: usize,
+}
+
+pub(crate) const SHARED_BYTES: usize = 32;
+
 impl MlKem {
     // Tables 2 and 3. Sizes are fixed, at most 1568 bytes in total.
     fn layout(self) -> (usize, Width, Width) {
@@ -68,10 +81,21 @@ impl MlKem {
         }
     }
 
+    pub(crate) fn sizes(self) -> Sizes {
+        let (k, du, dv) = self.layout();
+        let rows = 384 * k; // 256 coefficients at 12 bits each, k <= 4
+        let ek = rows + 32;
+        Sizes {
+            ek,
+            expanded_dk: rows + ek + 64,
+            ciphertext: 32 * (k * du.bits() + dv.bits()),
+        }
+    }
+
     pub(crate) fn decode_ciphertext(self, bytes: &[u8]) -> Option<Ciphertext<'_>> {
         let (k, du, dv) = self.layout();
         let u_len = 32 * k * du.bits();
-        if bytes.len() != u_len + 32 * dv.bits() {
+        if bytes.len() != self.sizes().ciphertext {
             return None;
         }
         let (packed_u, tail) = bytes.split_at(u_len);

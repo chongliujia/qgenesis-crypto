@@ -32,7 +32,7 @@ impl MlKem {
         let (k, du, dv) = self.layout();
         let row_len = 32 * du.bits();
         let u_len = k * row_len;
-        if u.len() != k || out.len() != u_len + 32 * dv.bits() {
+        if u.len() != k || out.len() != self.sizes().ciphertext {
             return None;
         }
 
@@ -50,6 +50,16 @@ impl MlKem {
 }
 
 impl PreparedKey<'_> {
+    pub(crate) fn encode_spki(&self, out: &mut [u8]) -> Option<()> {
+        let header = self.set.spki_prefix()?;
+        let (prefix, ek) = out.split_first_chunk_mut()?;
+        // E04 stages the full raw encoding and rejects any wrong length
+        // before writing. No fallible step remains after that write.
+        self.key.encode_into(ek)?;
+        *prefix = header;
+        Some(())
+    }
+
     pub(crate) fn hash(&self) -> &[u8; 32] {
         &self.hash
     }

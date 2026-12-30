@@ -450,3 +450,22 @@ FORS 公钥。最终期望根直接取自原始公钥的末 16 字节。
 
 上表的来源说明逐项列出 SHA-256。冻结后由 [SHA256SUMS](SHA256SUMS)
 与独立文件清单共同检查。核心测试不调用外部工具或接触生成时的秘密。
+
+## Chapter 046–051　公开封装公钥
+
+- [三组 OpenSSL 原始记录](mlkem-exchange.md)中的 DER 前缀和 H(ek) 用于
+  [公钥导入导出](../../specs/047-mlkem-spki.md)和[外部复核](../../specs/050-kem-interop.md)。
+- [mlkem-check.txt](mlkem-check.txt) 收录 NIST 三个 encapsulationKeyCheck 组的
+  30 条公开输入和判定。[来源与摘要](mlkem-check.md)独立于被测编码器。
+  [收件人核对](../../specs/051-mlkem-recipient.md)另外使用 OpenSSL 计算的三份登记摘要。
+
+## Chapter 055–057　离线登记与签名管理指令
+
+- [mlkem-updates.txt](mlkem-updates.txt) 包含一把公开的 ML-DSA-65 验签公钥和三份
+  已签名的管理指令，覆盖换钥、撤销和同版本冲突。[来源、摘要与复核方式](mlkem-updates.md)
+  记录独立的外部 OpenSSL 过程。收件人沿用第 049 章的三把公开样本公钥。
+
+## Chapter 059　管理公钥轮换
+
+- [第二把管理公钥和两份签名](mlkem-admin.txt)沿用第 056 章的两份原文与管理用途。
+  [独立复核](mlkem-admin.md)分别验证新旧公钥与对应签名，交叉配对必须拒绝。

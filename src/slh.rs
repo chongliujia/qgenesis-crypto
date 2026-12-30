@@ -54,6 +54,10 @@ impl SlhDsa {
         }
     }
 
+    pub(crate) fn node_bytes(self) -> usize {
+        self.layout().n
+    }
+
     pub(crate) fn decode_public_key(self, bytes: &[u8]) -> Option<PublicKey<'_>> {
         let n = self.layout().n;
         if bytes.len() != 2 * n {

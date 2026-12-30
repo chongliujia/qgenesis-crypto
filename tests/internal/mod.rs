@@ -1,9 +1,11 @@
 mod bitops;
 mod differential;
 mod math;
+mod request_lifecycle;
 mod secret_contract;
 mod sponge;
-mod transfer_signatures;
+pub(crate) mod transfer_signatures;
+mod verified_transfer;
 
 pub(crate) fn decode_hex<const N: usize>(field: &str) -> Result<[u8; N], &'static str> {
     let (pairs, tail) = field.as_bytes().as_chunks::<2>();

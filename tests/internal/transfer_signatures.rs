@@ -8,11 +8,11 @@ use Scheme::{Ml, Slh};
 
 type Check<T> = Result<T, &'static str>;
 const VECTORS: &str = include_str!("../vectors/transfer-signatures.txt");
-const CONTEXT: &[u8] = b"QGX/TX/v1";
+pub(crate) const CONTEXT: &[u8] = b"QGX/TX/v1";
 
 // Independently encode the public transfer in spec 039 F01. The context travels
 // separately, and no digest, envelope or transport bytes enter the message.
-fn transfer() -> [u8; 114] {
+pub(crate) fn transfer() -> [u8; 114] {
     let mut body = [0; 114];
     body[0] = 1;
     body[2..34].fill(0x11);
@@ -23,12 +23,15 @@ fn transfer() -> [u8; 114] {
     body
 }
 
-struct Sample<const K: usize, const S: usize> {
-    key: [u8; K],
-    signature: [u8; S],
+pub(crate) struct Sample<const K: usize, const S: usize> {
+    pub(crate) key: [u8; K],
+    pub(crate) signature: [u8; S],
 }
 
-fn samples<const K: usize, const S: usize>(index: usize, name: &str) -> Check<[Sample<K, S>; 2]> {
+pub(crate) fn samples<const K: usize, const S: usize>(
+    index: usize,
+    name: &str,
+) -> Check<[Sample<K, S>; 2]> {
     let row = VECTORS.lines().nth(index).ok_or("missing transfer row")?;
     let mut fields = row.split(' ');
     assert_eq!(fields.next(), Some(name));

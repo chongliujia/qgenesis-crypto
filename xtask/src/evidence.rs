@@ -20,7 +20,7 @@ const MANIFEST: &str = "tests/vectors/SHA256SUMS";
 const LIB: &str = "libqgenesis_crypto.rlib";
 const REMAPPED_ROOT: &str = "/qgenesis";
 
-fn file_size(path: &Path) -> Result<u64> {
+pub(super) fn file_size(path: &Path) -> Result<u64> {
     let metadata = path.symlink_metadata()?;
     if !metadata.is_file() || metadata.len() > 32 * 1024 * 1024 {
         return Err("expected a regular file of at most 32 MiB".into());
@@ -83,7 +83,7 @@ fn records(text: &str, paths: &[&str]) -> Result<BTreeMap<String, String>> {
     Ok(result)
 }
 
-fn hashes(root: &Path, paths: &[&str]) -> Result<BTreeMap<String, String>> {
+pub(super) fn hashes(root: &Path, paths: &[&str]) -> Result<BTreeMap<String, String>> {
     for path in paths {
         file_size(&root.join(path))?;
     }

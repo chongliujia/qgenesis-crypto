@@ -3,7 +3,9 @@
 use crate::Result;
 use std::io::{self, IsTerminal, Read, Write};
 
-type Body = [u8; 114];
+#[path = "../../tests/support/ledger.rs"]
+mod ledger;
+use ledger::{Body, Reject, apply, fields};
 
 fn fixture() -> Body {
     let mut body = [0; 114];
@@ -14,39 +16,6 @@ fn fixture() -> Body {
     body[98..106].copy_from_slice(&1250_u64.to_le_bytes());
     body[106..].copy_from_slice(&7_u64.to_le_bytes());
     body
-}
-
-fn fields(body: &Body) -> Result<(u64, u64)> {
-    let amount = u64::from_le_bytes(body[98..106].try_into()?);
-    let sequence = u64::from_le_bytes(body[106..].try_into()?);
-    Ok((amount, sequence))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Reject {
-    Sequence,
-    Zero,
-    Funds,
-    CreditOverflow,
-    SequenceOverflow,
-}
-
-fn apply(state: &mut [u64; 3], (amount, sequence): (u64, u64)) -> std::result::Result<(), Reject> {
-    let [sender, recipient, next] = *state;
-    if sequence != next {
-        return Err(Reject::Sequence);
-    }
-    if amount == 0 {
-        return Err(Reject::Zero);
-    }
-    // No writes until all three candidate values are representable.
-    let debit = sender.checked_sub(amount).ok_or(Reject::Funds)?;
-    let credit = recipient
-        .checked_add(amount)
-        .ok_or(Reject::CreditOverflow)?;
-    let following = next.checked_add(1).ok_or(Reject::SequenceOverflow)?;
-    *state = [debit, credit, following];
-    Ok(())
 }
 
 fn replay(mut input: impl Read, mut output: impl Write) -> Result<()> {

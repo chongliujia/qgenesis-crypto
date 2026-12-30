@@ -28,6 +28,14 @@
 //! ```compile_fail,E0603
 //! use qgenesis_crypto::slh;
 //! ```
+//!
+//! ```compile_fail,E0603
+//! use qgenesis_crypto::verification;
+//! ```
+//!
+//! ```compile_fail,E0603
+//! use qgenesis_crypto::requests;
+//! ```
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -36,7 +44,9 @@ mod bitops;
 mod hash;
 mod math;
 mod poly;
+mod requests;
 mod slh;
+mod verification;
 
 pub(crate) use hash::sha3;
 

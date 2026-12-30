@@ -6,9 +6,13 @@ mod evidence;
 mod frames;
 mod interop;
 mod inventory;
+mod kem_interop;
 mod policy;
+mod review;
 mod scratch;
 mod transfer;
+#[cfg(test)]
+mod verification;
 mod wire;
 
 use std::{
@@ -142,11 +146,13 @@ fn main() -> Result<()> {
         (Some("audit"), None, None) => deny(true),
         (Some("abi"), None, None) => abi::run(),
         (Some("interop"), selection, None) => interop::run(selection),
+        (Some("kem-interop"), None, None) => kem_interop::run(),
         (Some("evidence"), None, None) => evidence::run(),
+        (Some("review"), selection, None) => review::run(selection),
         (Some("frames"), Some(mode), None) => frames::run(mode),
         (Some("transfer"), Some(mode), None) => transfer::run(mode),
         _ => Err(
-            "usage: cargo xtask <bootstrap|fast|policy|test|verify|audit|abi|interop|evidence|wire|frames|transfer>"
+            "usage: cargo xtask <bootstrap|fast|policy|test|verify|audit|abi|interop|kem-interop|evidence|review [check|changes]|wire|frames|transfer>"
                 .into(),
         ),
     }

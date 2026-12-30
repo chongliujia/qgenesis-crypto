@@ -4,7 +4,7 @@ use super::{Coefficients, Ntt3329, Ntt8380417, Poly3329, Poly8380417};
 use crate::hash::{Absorber, Reader};
 use crate::poly::MlDsa;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum MlKem {
     Kem512,
     Kem768,

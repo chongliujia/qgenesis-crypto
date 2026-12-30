@@ -24,11 +24,7 @@ fn checked_row(row: &Row) -> Option<Coefficients> {
 
 impl MlKem {
     pub(crate) fn decode_encapsulation_key(self, ek: &[u8]) -> Option<EncapsulationKey<'_>> {
-        let k = match self {
-            Self::Kem512 => 2,
-            Self::Kem768 => 3,
-            Self::Kem1024 => 4,
-        };
+        let (k, _, _) = self.layout();
         let (packed, rho) = ek.split_last_chunk::<32>()?;
         let (rows, tail) = packed.as_chunks::<ROW_BYTES>();
         if rows.len() != k || !tail.is_empty() {
@@ -84,3 +80,7 @@ const _: fn(&EncapsulationKey<'static>, &mut [u8]) -> Option<()> = Encapsulation
 #[cfg(test)]
 #[path = "../../../tests/internal/mlkem_key.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../tests/internal/mlkem_acvp.rs"]
+mod acvp;
