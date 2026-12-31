@@ -4,7 +4,7 @@ mod hash;
 mod sha2;
 
 use super::{Layout, PublicKey, Signature, SlhDsa};
-use hash::Domain;
+use hash::{Domain, MessageHash};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum VerifyError {
@@ -192,16 +192,23 @@ impl PublicKey<'_> {
         self.node(pos, Domain::WotsPk, ends, &[])
     }
 
+    #[cfg(test)]
     fn root_from_signature(
         &self,
         sig: &Signature<'_>,
         ctx: &[u8],
         message: &[u8],
     ) -> Checked<Node> {
+        let mut hash = MessageHash::new(self, sig.randomizer(), ctx)?;
+        hash.update(message)?;
+        self.root_from_hash(sig, hash)
+    }
+
+    fn root_from_hash(&self, sig: &Signature<'_>, hash: MessageHash) -> Checked<Node> {
         let p = self.parameter_set().layout();
         let mut buf = [0; 49];
         let digest = buf.get_mut(..p.digest_len()).ok_or(Invariant)?;
-        self.message_hash(sig.randomizer(), ctx, message, digest)?;
+        hash.finish(sig.randomizer(), self.seed(), digest)?;
         let (md, mut pos) = p.split_digest(digest)?;
         let mut node = self.fors_pk(pos, md, sig.fors(), &p)?;
         for i in 0..p.layers {
@@ -216,7 +223,47 @@ impl PublicKey<'_> {
     }
 }
 
+/// A single pure verification. The caller bounds total input and the number
+/// of updates, and discards this state on any incomplete or failed read.
+pub(crate) struct Verification<'a> {
+    key: PublicKey<'a>,
+    sig: Signature<'a>,
+    hash: MessageHash,
+}
+
+impl Verification<'_> {
+    /// Append public message bytes. A length error permanently fails the state.
+    pub(crate) fn update(&mut self, message_part: &[u8]) -> Checked<()> {
+        self.hash.update(message_part)
+    }
+
+    /// Only the complete root comparison can establish a valid signature.
+    pub(crate) fn finish(self) -> Checked<bool> {
+        let root = self.key.root_from_hash(&self.sig, self.hash)?;
+        Ok(root.bytes(self.key.root().len())? == self.key.root())
+    }
+}
+
 impl SlhDsa {
+    /// Validate lengths and absorb the pure-mode prefix. Only the public key
+    /// and signature stay borrowed. None means invalid public input.
+    pub(crate) fn start_verify<'a>(
+        self,
+        pk: &'a [u8],
+        ctx: &[u8],
+        signature: &'a [u8],
+    ) -> Checked<Option<Verification<'a>>> {
+        if ctx.len() > 255 {
+            return Ok(None);
+        }
+        let (Some(key), Some(sig)) = (self.decode_public_key(pk), self.decode_signature(signature))
+        else {
+            return Ok(None);
+        };
+        let hash = MessageHash::new(&key, sig.randomizer(), ctx)?;
+        Ok(Some(Verification { key, sig, hash }))
+    }
+
     /// Pure, byte-aligned verification with an explicit hash family.
     /// Invalid public inputs return false. Execution errors are distinct.
     pub(crate) fn verify(
@@ -226,15 +273,11 @@ impl SlhDsa {
         ctx: &[u8],
         signature: &[u8],
     ) -> Checked<bool> {
-        if ctx.len() > 255 {
-            return Ok(false);
-        }
-        let (Some(key), Some(sig)) = (self.decode_public_key(pk), self.decode_signature(signature))
-        else {
+        let Some(mut state) = self.start_verify(pk, ctx, signature)? else {
             return Ok(false);
         };
-        let root = key.root_from_signature(&sig, ctx, message)?;
-        Ok(root.bytes(key.root().len())? == key.root())
+        state.update(message)?;
+        state.finish()
     }
 }
 
@@ -244,6 +287,10 @@ const _: Verify = SlhDsa::verify;
 #[cfg(test)]
 #[path = "../../tests/internal/slh_acvp.rs"]
 mod acvp;
+
+#[cfg(test)]
+#[path = "../../tests/internal/streaming_slh.rs"]
+mod streaming;
 
 #[cfg(test)]
 #[path = "../../tests/internal/slh_verify.rs"]

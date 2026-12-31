@@ -150,65 +150,110 @@ const K512: [u64; 80] = [
     0x6c44_198c_4a47_5817,
 ];
 
-// Concatenate without allocating. A full block is consumed immediately.
-// The only instantiations are (block size, length bytes) = (64,8), (128,16).
-fn padded_blocks<const N: usize>(
-    parts: &[&[u8]],
-    length: &[u8],
-    mut compress: impl FnMut(&[u8; N]),
-) {
-    let mut block = [0; N];
-    let mut used = 0;
-    for mut input in parts.iter().copied() {
+// Keep only one block between updates. The only instantiations are
+// (block size, length bytes) = (64,8), (128,16).
+struct Blocks<const N: usize> {
+    block: [u8; N],
+    used: usize,
+}
+
+impl<const N: usize> Blocks<N> {
+    fn update(&mut self, mut input: &[u8], mut compress: impl FnMut(&[u8; N])) {
         while !input.is_empty() {
-            let room = block.split_at_mut(used).1;
+            let room = self.block.split_at_mut(self.used).1;
             let take = room.len().min(input.len());
             let (chunk, rest) = input.split_at(take);
             room.split_at_mut(take).0.copy_from_slice(chunk);
-            used += take;
+            self.used += take;
             input = rest;
-            if used == N {
-                compress(&block);
-                used = 0;
+            if self.used == N {
+                compress(&self.block);
+                self.used = 0;
             }
         }
     }
-    // used < N. The padding and length may need separate blocks.
-    let tail = block.split_at_mut(used).1;
-    tail.fill(0);
-    tail.split_at_mut(1).0.copy_from_slice(&[0x80]);
-    if tail.len() <= length.len() {
-        compress(&block);
-        block.fill(0);
+
+    fn finish(mut self, length: &[u8], mut compress: impl FnMut(&[u8; N])) {
+        // used < N. The padding and length may need separate blocks.
+        let tail = self.block.split_at_mut(self.used).1;
+        tail.fill(0);
+        tail.split_at_mut(1).0.copy_from_slice(&[0x80]);
+        if tail.len() <= length.len() {
+            compress(&self.block);
+            self.block.fill(0);
+        }
+        self.block
+            .split_at_mut(N - length.len())
+            .1
+            .copy_from_slice(length);
+        compress(&self.block);
     }
-    block
-        .split_at_mut(N - length.len())
-        .1
-        .copy_from_slice(length);
-    compress(&block);
 }
 
 // The two variants use identical control flow, different word widths,
 // rotation counts, initial values and round constants. Arithmetic on the
 // state and schedule words is modulo 2^32 or 2^64 as required by §3.2.
 macro_rules! sha2 {
-    ($name:ident, $word:ty, $len:ty, $block:literal, $size:literal, $constants:ident,
+    ($name:ident, $stream:ident, $word:ty, $len:ty, $block:literal, $size:literal, $constants:ident,
      $initial:expr, [$s0a:literal, $s0b:literal, $s0c:literal],
      [$s1a:literal, $s1b:literal, $s1c:literal],
      [$a0:literal, $a1:literal, $a2:literal], [$e0:literal, $e1:literal, $e2:literal]) => {
         pub(super) fn $name(parts: &[&[u8]]) -> Option<[u8; $size]> {
-            let bytes = parts.iter().try_fold(0_u128, |n, part| {
-                n.checked_add(u128::try_from(part.len()).ok()?)
-            })?;
-            let bits = <$len>::try_from(bytes).ok()?.checked_mul(8)?;
-            let mut state: [$word; 8] = $initial;
-            padded_blocks::<$block>(parts, &bits.to_be_bytes(), |block| {
+            let mut hash = $stream::new();
+            for part in parts {
+                hash.update(part)?;
+            }
+            hash.finish()
+        }
+
+        pub(super) struct $stream {
+            state: [$word; 8],
+            blocks: Blocks<$block>,
+            bits: Option<$len>,
+        }
+
+        impl $stream {
+            pub(super) fn new() -> Self {
+                Self {
+                    state: $initial,
+                    blocks: Blocks {
+                        block: [0; $block],
+                        used: 0,
+                    },
+                    bits: Some(0),
+                }
+            }
+
+            pub(super) fn update(&mut self, input: &[u8]) -> Option<()> {
+                // Count the entire fragment before processing it. Once the bit
+                // length overflows, even an empty update or finish must fail.
+                self.bits = self.bits.and_then(|bits| {
+                    bits.checked_add(<$len>::try_from(input.len()).ok()?.checked_mul(8)?)
+                });
+                self.bits?;
+                self.blocks
+                    .update(input, |block| Self::compress(&mut self.state, block));
+                Some(())
+            }
+
+            pub(super) fn finish(mut self) -> Option<[u8; $size]> {
+                let length = self.bits?.to_be_bytes();
+                self.blocks
+                    .finish(&length, |block| Self::compress(&mut self.state, block));
+                let mut out = [0; $size];
+                for (bytes, word) in out.chunks_exact_mut(size_of::<$word>()).zip(self.state) {
+                    bytes.copy_from_slice(&word.to_be_bytes());
+                }
+                Some(out)
+            }
+
+            fn compress(state: &mut [$word; 8], block: &[u8; $block]) {
                 let mut schedule = [0; 16];
                 let words = block.as_chunks::<{ size_of::<$word>() }>().0;
                 for (dst, &word) in schedule.iter_mut().zip(words) {
                     *dst = <$word>::from_be_bytes(word);
                 }
-                let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
+                let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
                 for (i, &k) in $constants.iter().enumerate() {
                     // Keep the last 16 words. For t >= 16 the required
                     // offsets t-16, t-15, t-7 and t-2 are 0, 1, 9 and 14.
@@ -243,18 +288,14 @@ macro_rules! sha2 {
                 for (dst, word) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
                     *dst = dst.wrapping_add(word);
                 }
-            });
-            let mut out = [0; $size];
-            for (bytes, word) in out.chunks_exact_mut(size_of::<$word>()).zip(state) {
-                bytes.copy_from_slice(&word.to_be_bytes());
             }
-            Some(out)
         }
     };
 }
 
 sha2!(
     sha256,
+    Sha256,
     u32,
     u64,
     64,
@@ -278,6 +319,7 @@ sha2!(
 
 sha2!(
     sha512,
+    Sha512,
     u64,
     u128,
     128,
@@ -298,3 +340,7 @@ sha2!(
     [28, 34, 39],
     [14, 18, 41]
 );
+
+#[cfg(test)]
+#[path = "../../../tests/internal/streaming_sha2.rs"]
+mod streaming;

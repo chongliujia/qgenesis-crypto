@@ -3,7 +3,7 @@
 
 use super::{
     Checked, Node, Position, PublicKey, SlhDsa, VerifyError,
-    sha2::{sha256, sha512},
+    sha2::{Sha256, Sha512, sha256, sha512},
 };
 use crate::hash::Absorber;
 
@@ -70,7 +70,56 @@ fn mgf1<const N: usize>(
     Ok(())
 }
 
+pub(super) enum MessageHash {
+    Shake(Absorber),
+    Sha256(Sha256),
+    Sha512(Sha512),
+}
+
+impl MessageHash {
+    pub(super) fn new(key: &PublicKey<'_>, r: &[u8], ctx: &[u8]) -> Checked<Self> {
+        let prefix = [
+            0,
+            u8::try_from(ctx.len()).map_err(|_| VerifyError::Invariant)?,
+        ];
+        let mut hash = match key.parameter_set() {
+            SlhDsa::Shake(_) => Self::Shake(Absorber::shake256()),
+            SlhDsa::Sha2(_) if key.seed().len() == 16 => Self::Sha256(Sha256::new()),
+            SlhDsa::Sha2(_) => Self::Sha512(Sha512::new()),
+        };
+        for part in [r, key.seed(), key.root(), &prefix, ctx] {
+            hash.update(part)?;
+        }
+        Ok(hash)
+    }
+
+    pub(super) fn update(&mut self, input: &[u8]) -> Checked<()> {
+        match self {
+            Self::Shake(hash) => hash.update(input),
+            Self::Sha256(hash) => hash.update(input).ok_or(VerifyError::Length)?,
+            Self::Sha512(hash) => hash.update(input).ok_or(VerifyError::Length)?,
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(self, r: &[u8], seed: &[u8], out: &mut [u8]) -> Checked<()> {
+        match self {
+            Self::Shake(hash) => hash.finalize().read(out),
+            Self::Sha256(hash) => {
+                let digest = hash.finish().ok_or(VerifyError::Length)?;
+                mgf1(sha256, r, seed, &digest, out)?;
+            }
+            Self::Sha512(hash) => {
+                let digest = hash.finish().ok_or(VerifyError::Length)?;
+                mgf1(sha512, r, seed, &digest, out)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl PublicKey<'_> {
+    #[cfg(test)]
     pub(super) fn message_hash(
         &self,
         r: &[u8],
@@ -78,24 +127,9 @@ impl PublicKey<'_> {
         message: &[u8],
         out: &mut [u8],
     ) -> Checked<()> {
-        let prefix = [
-            0,
-            u8::try_from(ctx.len()).map_err(|_| VerifyError::Invariant)?,
-        ];
-        let seed = self.seed();
-        let parts = [r, seed, self.root(), &prefix, ctx, message];
-        match self.parameter_set() {
-            SlhDsa::Shake(_) => shake(&parts, out),
-            SlhDsa::Sha2(_) if seed.len() == 16 => {
-                let digest = sha256(&parts).ok_or(VerifyError::Length)?;
-                mgf1(sha256, r, seed, &digest, out)?;
-            }
-            SlhDsa::Sha2(_) => {
-                let digest = sha512(&parts).ok_or(VerifyError::Length)?;
-                mgf1(sha512, r, seed, &digest, out)?;
-            }
-        }
-        Ok(())
+        let mut hash = MessageHash::new(self, r, ctx)?;
+        hash.update(message)?;
+        hash.finish(r, self.seed(), out)
     }
 
     // F and T have one input string. H takes two n-byte nodes in order.

@@ -2,11 +2,16 @@
 //! the configuration, orders management operations and supplies trusted time.
 //! A slot tracks one current generation in memory, never an identity or ledger.
 
+pub(crate) mod document;
+pub(crate) mod pin;
+pub(crate) mod registry;
+mod spki;
+
 use crate::poly::{MlDsa, mldsa::verify::VerifyError as MlError};
 use crate::slh::{SlhDsa, verify::VerifyError as SlhError};
 use core::ops::Range;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Scheme {
     Ml(MlDsa),
     Slh(SlhDsa),
@@ -46,6 +51,8 @@ impl Key<'_> {
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Error {
+    Identity,
+    Revision,
     Purpose,
     Generation,
     Window,
@@ -59,6 +66,11 @@ pub(crate) enum Error {
     SameKey,
     Retired,
     HistoryFull,
+    DocumentLimit,
+    DocumentLength,
+    DocumentAborted,
+    SnapshotMismatch,
+    Registration,
     InvalidSignature,
     Ml(MlError),
     Slh(SlhError),
@@ -71,7 +83,7 @@ pub(crate) enum Action {
 }
 
 #[derive(Clone, Copy)]
-enum State {
+pub(crate) enum State {
     Enabled,
     Suspended,
     Revoked,
@@ -110,7 +122,15 @@ impl<'a> KeySlot<'a> {
         })
     }
 
-    fn observe(&mut self, now: u64) -> Result<(), Error> {
+    pub(crate) fn configuration(&self) -> (Scheme, &Key<'a>) {
+        (self.scheme, &self.key)
+    }
+
+    pub(crate) fn status(&self) -> (State, u64) {
+        (self.state, self.last_observed)
+    }
+
+    pub(crate) fn observe(&mut self, now: u64) -> Result<(), Error> {
         if now < self.last_observed {
             return Err(Error::ClockRollback);
         }
@@ -180,13 +200,7 @@ impl<'a> KeySlot<'a> {
         Ok(())
     }
 
-    pub(crate) fn verify<'m>(
-        &'m mut self,
-        now: u64,
-        expected_purpose: &[u8],
-        message: &'m [u8],
-        signature: &[u8],
-    ) -> Result<Verified<'m>, Error> {
+    fn authorize(&mut self, now: u64, expected_purpose: &[u8]) -> Result<(), Error> {
         self.observe(now)?;
         match self.state {
             State::Revoked => return Err(Error::Revoked),
@@ -197,6 +211,17 @@ impl<'a> KeySlot<'a> {
         if expected_purpose != self.purpose {
             return Err(Error::Purpose);
         }
+        Ok(())
+    }
+
+    pub(crate) fn verify<'m>(
+        &'m mut self,
+        now: u64,
+        expected_purpose: &[u8],
+        message: &'m [u8],
+        signature: &[u8],
+    ) -> Result<Verified<'m>, Error> {
+        self.authorize(now, expected_purpose)?;
         let key = self.key.bytes;
         let result = match self.scheme {
             Scheme::Ml(set) => set

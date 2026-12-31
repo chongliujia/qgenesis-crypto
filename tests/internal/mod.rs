@@ -1,21 +1,36 @@
 mod bitops;
 mod differential;
+#[path = "../support/document_io.rs"]
+mod document_io;
+mod document_io_cases;
+mod document_store;
+mod file_receiver;
+mod history_cases;
+mod ledger_restart;
 mod math;
+mod portable;
 mod request_lifecycle;
+mod rotated_ledger;
 mod secret_contract;
 mod sponge;
+mod stack_budget;
 pub(crate) mod transfer_signatures;
 mod verified_transfer;
+mod verifier_restart;
 
-pub(crate) fn decode_hex<const N: usize>(field: &str) -> Result<[u8; N], &'static str> {
-    let (pairs, tail) = field.as_bytes().as_chunks::<2>();
-    if pairs.len() != N || !tail.is_empty() || !field.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("invalid hex field");
-    }
-    let mut bytes = [0; N];
-    for (byte, pair) in bytes.iter_mut().zip(pairs) {
-        let digits = core::str::from_utf8(pair).map_err(|_| "invalid hex digits")?;
-        *byte = u8::from_str_radix(digits, 16).map_err(|_| "invalid byte")?;
-    }
-    Ok(bytes)
-}
+#[path = "../support/history_vectors.rs"]
+pub(crate) mod history_vectors;
+#[path = "../support/ledger.rs"]
+mod ledger;
+#[path = "../support/signed_stream.rs"]
+pub(crate) mod signed_stream;
+#[path = "signed_stream.rs"]
+mod signed_stream_cases;
+#[path = "../support/transfer_history.rs"]
+pub(crate) mod transfer_history;
+#[path = "transfer_history.rs"]
+mod transfer_history_cases;
+
+#[path = "../support/hex.rs"]
+mod hex;
+pub(crate) use hex::decode_hex;

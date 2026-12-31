@@ -214,3 +214,6 @@ fn readback_mismatch_rejects_commit() -> io::Result<()> {
     assert_eq!(host.files.read("b")?, revoked.as_bytes());
     Ok(())
 }
+
+#[path = "mlkem_process.rs"]
+mod process;

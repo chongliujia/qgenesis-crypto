@@ -72,7 +72,7 @@ impl MlDsa {
         Some(PublicKey { rho, packed_t1 })
     }
 
-    pub(crate) fn decode_signature(self, sig: &[u8]) -> Option<SignatureParts<'_>> {
+    fn signature_layout(self) -> (usize, usize, usize, usize) {
         // Algorithm 27. All sizes are fixed by Table 1, totaling at most 4627.
         let (challenge_len, omega) = match self {
             Self::Dsa44 => (32, 80),
@@ -80,7 +80,17 @@ impl MlDsa {
             Self::Dsa87 => (64, 75),
         };
         let z_len = self.columns() * 32 * self.response_packing().width();
-        if sig.len() != challenge_len + z_len + omega + self.rows() {
+        let total = challenge_len + z_len + omega + self.rows();
+        (total, challenge_len, z_len, omega)
+    }
+
+    pub(crate) fn signature_bytes(self) -> usize {
+        self.signature_layout().0
+    }
+
+    pub(crate) fn decode_signature(self, sig: &[u8]) -> Option<SignatureParts<'_>> {
+        let (total, challenge_len, z_len, omega) = self.signature_layout();
+        if sig.len() != total {
             return None;
         }
         let (challenge, tail) = sig.split_at(challenge_len);
@@ -109,11 +119,7 @@ impl MlDsa {
     }
 }
 
-fn hash64(parts: &[&[u8]]) -> [u8; 64] {
-    let mut xof = Absorber::shake256();
-    for part in parts {
-        xof.update(part);
-    }
+fn squeeze64(xof: Absorber) -> [u8; 64] {
     let mut out = [0; 64];
     xof.finalize().read(&mut out);
     out
@@ -129,15 +135,33 @@ impl<'a> PublicKey<'a> {
     }
 
     pub(crate) fn tr(&self) -> [u8; 64] {
-        hash64(&[self.rho, self.packed_t1])
+        let mut xof = Absorber::shake256();
+        xof.update(self.rho);
+        xof.update(self.packed_t1);
+        squeeze64(xof)
+    }
+
+    // Algorithms 3 and 8. Only raw message bytes follow the pure-mode prefix.
+    fn start_mu(&self, ctx: &[u8]) -> Option<Absorber> {
+        let len = u8::try_from(ctx.len()).ok()?;
+        let mut xof = Absorber::shake256();
+        xof.update(&self.tr());
+        xof.update(&[0, len]);
+        xof.update(ctx);
+        Some(xof)
     }
 
     /// Algorithms 3 and 8, for byte-aligned messages without prehashing.
     pub(crate) fn mu(&self, ctx: &[u8], message: &[u8]) -> Option<MessageRepresentative> {
-        let len = u8::try_from(ctx.len()).ok()?;
-        Some(hash64(&[&self.tr(), &[0, len], ctx, message]))
+        let mut xof = self.start_mu(ctx)?;
+        xof.update(message);
+        Some(squeeze64(xof))
     }
 }
+
+// Keep the one-shot representative contract checked alongside the streaming path.
+type Mu = fn(&PublicKey<'static>, &[u8], &[u8]) -> Option<MessageRepresentative>;
+const _: Mu = PublicKey::mu;
 
 impl<'a> SignatureParts<'a> {
     pub(crate) fn challenge(&self) -> &'a [u8] {

@@ -142,7 +142,7 @@ fn c_client(dir: &Path) -> Result<Command> {
     Ok(Command::new(binary))
 }
 
-fn go_client(dir: &Path) -> Result<Command> {
+pub(super) fn go_binary(dir: &Path, source: &str) -> Result<std::path::PathBuf> {
     let binary = dir.join("reference-go");
     build(
         "Go build",
@@ -152,9 +152,9 @@ fn go_client(dir: &Path) -> Result<Command> {
             .env("GOPROXY", "off")
             .args(["build", "-trimpath", "-o"])
             .arg(&binary)
-            .arg("tests/interoperability/go_reference.go"),
+            .arg(source),
     )?;
-    Ok(Command::new(binary))
+    Ok(binary)
 }
 
 // The complete input is a bounded file. Reading stdout cannot block a parent
@@ -198,7 +198,10 @@ fn external(name: &str, batch: &Batch) -> Result<()> {
             cmd.args(["-I", "-B", "tests/interoperability/python_reference.py"]);
             cmd
         }
-        "go" => go_client(scratch.path())?,
+        "go" => Command::new(go_binary(
+            scratch.path(),
+            "tests/interoperability/go_reference.go",
+        )?),
         _ => return Err("unknown client".into()),
     };
     compare(&batch.answers, &invoke(&mut cmd, &path, &batch.frames, 0)?)?;

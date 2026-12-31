@@ -30,6 +30,12 @@ struct Layout {
     auth: usize,
 }
 
+impl Layout {
+    fn signature_bytes(&self) -> usize {
+        self.n + self.fors + self.layers * (self.wots + self.auth)
+    }
+}
+
 impl SlhDsa {
     fn layout(self) -> Layout {
         let (Self::Sha2(shape) | Self::Shake(shape)) = self;
@@ -71,10 +77,14 @@ impl SlhDsa {
         })
     }
 
+    pub(crate) fn signature_bytes(self) -> usize {
+        self.layout().signature_bytes()
+    }
+
     pub(crate) fn decode_signature(self, bytes: &[u8]) -> Option<Signature<'_>> {
         // Algorithm 20. The exact total, at most 49,856, bounds both splits.
         let p = self.layout();
-        if bytes.len() != p.n + p.fors + p.layers * (p.wots + p.auth) {
+        if bytes.len() != p.signature_bytes() {
             return None;
         }
         let (randomizer, rest) = bytes.split_at(p.n);

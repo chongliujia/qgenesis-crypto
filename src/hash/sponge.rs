@@ -103,7 +103,7 @@ impl Instance {
     }
 }
 
-/// In-progress SHAKE on non-sensitive bytes. Only a completed block permutes.
+/// In-progress sponge on non-sensitive bytes. Only a completed block permutes.
 pub(crate) struct Absorber {
     instance: Instance,
     state: [u64; 25],
@@ -159,7 +159,41 @@ impl Absorber {
     }
 }
 
-/// A finalized SHAKE stream. The input can no longer be extended.
+// Keep the inner absorber private to this module. A SHA-3 caller cannot
+// obtain the reader or select a different domain or output length.
+macro_rules! fixed_digest {
+    ($name:ident, $bytes:literal) => {
+        /// Incremental SHA-3 over non-sensitive byte strings.
+        pub(crate) struct $name(Absorber);
+
+        impl $name {
+            pub(crate) fn new() -> Self {
+                Self(Absorber {
+                    instance: Instance::$name,
+                    state: [0; 25],
+                    position: 0,
+                })
+            }
+
+            pub(crate) fn update(&mut self, input: &[u8]) {
+                self.0.update(input);
+            }
+
+            pub(crate) fn finalize(self) -> [u8; $bytes] {
+                let mut digest = [0; $bytes];
+                self.0.finalize().read(&mut digest);
+                digest
+            }
+        }
+    };
+}
+
+fixed_digest!(Sha3_224, 28);
+fixed_digest!(Sha3_256, 32);
+fixed_digest!(Sha3_384, 48);
+fixed_digest!(Sha3_512, 64);
+
+/// A finalized sponge. Only SHAKE callers can continue reading.
 pub(crate) struct Reader {
     instance: Instance,
     state: [u64; 25],

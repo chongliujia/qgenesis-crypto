@@ -1,14 +1,14 @@
 //! Signed delivery of a public fixture to a single synthetic account pair.
 //! The account owner supplies the binding. A packet supplies only body and signature.
 
-#[path = "../support/ledger.rs"]
-mod ledger;
+#[path = "transfer_recovery.rs"]
+mod recovery;
 
+use super::ledger::{Body, Reject, apply, fields};
 use super::transfer_signatures::{CONTEXT, Sample, samples, transfer};
 use crate::poly::MlDsa::Dsa65;
 use crate::slh::{Shape::S128, SlhDsa::Shake};
 use crate::verification::{Action, Error, Key, KeySlot, Scheme, Verified};
-use ledger::{Body, Reject, apply, fields};
 
 const INITIAL: [u64; 3] = [2000, 300, 7];
 const COMMITTED: [u64; 3] = [750, 1550, 8];
@@ -38,17 +38,21 @@ impl<'a> Accounts<'a> {
             },
         )
         .map_err(|_| "invalid initial configuration")?;
+        Ok(Self::with_slot(slot))
+    }
+
+    fn with_slot(slot: KeySlot<'a>) -> Self {
         // Trusted configuration, independent of the delivered body.
         let mut route = [0; 98];
         route[..2].copy_from_slice(&[1, 0]);
         route[2..34].fill(0x11);
         route[34..66].fill(0x22);
         route[66..98].fill(0x33);
-        Ok(Self {
+        Self {
             slot,
             route,
             state: INITIAL,
-        })
+        }
     }
 
     fn deliver(&mut self, now: u64, body: &Body, signature: &[u8]) -> Result<(), Failure> {

@@ -33,7 +33,7 @@ fn unpack_fields(input: &[u8], width: usize) -> Option<Coefficients> {
 }
 
 // FIPS 204, Table 1. The public matrix has k rows and l columns.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum MlDsa {
     Dsa44,
     Dsa65,

@@ -41,7 +41,7 @@ impl Snapshot {
     }
 }
 
-fn set_code(set: MlKem) -> u8 {
+pub(super) fn set_code(set: MlKem) -> u8 {
     match set {
         MlKem::Kem512 => 1,
         MlKem::Kem768 => 2,

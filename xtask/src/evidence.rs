@@ -17,7 +17,7 @@ const CORE: [&str; 4] = [
     ".cargo/config.toml",
 ];
 const MANIFEST: &str = "tests/vectors/SHA256SUMS";
-const LIB: &str = "libqgenesis_crypto.rlib";
+pub(super) const LIB: &str = "libqgenesis_crypto.rlib";
 const REMAPPED_ROOT: &str = "/qgenesis";
 
 pub(super) fn file_size(path: &Path) -> Result<u64> {
@@ -157,14 +157,17 @@ fn inputs() -> Result<Value> {
     }))
 }
 
-fn build(dir: &Path, host: &str) -> Result<Value> {
+pub(super) fn remap(root: &Path) -> Result<String> {
     // One controlled rustc flag for this isolated build. The encoded flag
     // separator must never let a workspace name introduce another argument.
-    let root = std::env::current_dir()?;
     let root = root
         .to_str()
         .filter(|s| !s.contains(['\x1f', '=']))
         .ok_or("unsupported path for rustc remapping")?;
+    Ok(format!("--remap-path-prefix={root}={REMAPPED_ROOT}"))
+}
+
+pub(super) fn build(root: &Path, dir: &Path, host: &str) -> Result<Value> {
     if ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]
         .iter()
         .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
@@ -174,6 +177,7 @@ fn build(dir: &Path, host: &str) -> Result<Value> {
         );
     }
     let status = Command::new("cargo")
+        .current_dir(root)
         .args([
             "build",
             "--quiet",
@@ -185,10 +189,7 @@ fn build(dir: &Path, host: &str) -> Result<Value> {
         ])
         .env("CARGO_HOME", dir.join("home"))
         .env("RUSTC", "rustc")
-        .env(
-            "CARGO_ENCODED_RUSTFLAGS",
-            format!("--remap-path-prefix={root}={REMAPPED_ROOT}"),
-        )
+        .env("CARGO_ENCODED_RUSTFLAGS", remap(root)?)
         .env("CARGO_TARGET_DIR", dir.join("target"))
         .env("CARGO_BUILD_BUILD_DIR", dir.join("intermediate"))
         .stdout(Stdio::null())
@@ -196,21 +197,22 @@ fn build(dir: &Path, host: &str) -> Result<Value> {
     if !status.success() {
         return Err(format!("release build failed with {status}").into());
     }
-    let out = dir.join("target").join(host).join("release");
+    artifact(&dir.join("target").join(host).join("release"))
+}
+
+pub(super) fn artifact(out: &Path) -> Result<Value> {
     let bytes = file_size(&out.join(LIB))?;
     if bytes == 0 {
         return Err("empty build artifact".into());
     }
-    let digest = hashes(&out, &[LIB])?
+    let digest = hashes(out, &[LIB])?
         .remove(LIB)
         .ok_or("missing artifact digest")?;
     Ok(json!({"name": LIB, "bytes": bytes, "sha256": digest}))
 }
 
-pub(crate) fn run() -> Result<()> {
-    let mut report = inputs()?;
-    policy::check(Path::new("."))?;
-    let version = capture(Command::new("rustc").arg("-vV"))?;
+pub(super) fn configuration(root: &Path) -> Result<(String, Value)> {
+    let version = capture(Command::new("rustc").current_dir(root).arg("-vV"))?;
     let host = version
         .lines()
         .find_map(|s| s.strip_prefix("host: "))
@@ -222,20 +224,26 @@ pub(crate) fn run() -> Result<()> {
     {
         return Err("invalid host triple".into());
     }
-    let cargo = capture(Command::new("cargo").arg("--version"))?;
+    let cargo = capture(Command::new("cargo").current_dir(root).arg("--version"))?;
+    let build = json!({
+        "rustc": version.lines().next(), "cargo": cargo.trim(), "target": host,
+        "profile": "release", "frozen": true, "remapped_root": REMAPPED_ROOT
+    });
+    Ok((host.to_owned(), build))
+}
+
+pub(crate) fn run() -> Result<()> {
+    let mut report = inputs()?;
+    let root = std::env::current_dir()?;
+    policy::check(&root)?;
+    let (host, config) = configuration(&root)?;
     let dir = Scratch::new()?;
-    let artifact = build(dir.path(), host)?;
+    let artifact = build(&root, dir.path(), &host)?;
     if inputs()? != report {
         return Err("inputs or Git state changed during build".into());
     }
     let fields = report.as_object_mut().ok_or("missing report fields")?;
-    fields.insert(
-        "build".into(),
-        json!({
-            "rustc": version.lines().next(), "cargo": cargo.trim(), "target": host,
-            "profile": "release", "frozen": true, "remapped_root": REMAPPED_ROOT
-        }),
-    );
+    fields.insert("build".into(), config);
     fields.insert("artifact".into(), artifact);
     writeln!(
         io::stdout().lock(),

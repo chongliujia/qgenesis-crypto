@@ -1,6 +1,8 @@
 //! Public request metadata from specs 020 and 043. This module has no byte
 //! input or output, entropy source, cryptographic operation or secret state.
 
+pub(crate) mod readiness;
+
 use crate::poly::{MlDsa, ntt::matrix::MlKem};
 use crate::slh::SlhDsa;
 

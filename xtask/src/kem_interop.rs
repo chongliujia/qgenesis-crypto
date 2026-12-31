@@ -1,8 +1,12 @@
-//! Optional OpenSSL replay of the public ML-KEM SPKI and H(ek) fixtures.
+//! Optional OpenSSL replay of public ML-KEM SPKI, H(ek) and matrix fixtures.
 
-use crate::{Result, policy, scratch::Scratch};
+use crate::{
+    Result,
+    openssl::{binary, hex, read_fixture, supported},
+    policy,
+    scratch::Scratch,
+};
 use std::{
-    env,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -11,6 +15,9 @@ use std::{
 
 const FILE: &str = "tests/vectors/mlkem-exchange.txt";
 const SIZE: usize = 19_209;
+const MATRIX_FILE: &str = "tests/vectors/mlkem-matrix.txt";
+const MATRIX_SIZE: usize = 48_997;
+const XOF_BYTES: usize = 840;
 
 // The complete DER prefixes captured in tests/vectors/mlkem-exchange.md.
 // Independent of the core encoder. Public key and ciphertext sizes are bytes.
@@ -39,23 +46,13 @@ struct Sample {
     set: &'static str,
     der: Vec<u8>,
     digest: Vec<u8>,
+    xof_01: Vec<u8>,
 }
 
-fn hex(text: &str, bytes: usize) -> Result<Vec<u8>> {
-    // All expected field sizes come from ROWS and are at most 1568.
-    if text.len() != 2 * bytes
-        || !text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err("invalid ML-KEM hex field".into());
-    }
-    text.as_bytes()
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| Ok(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?))
-        .collect()
+struct Stream {
+    coordinate: String,
+    input: Vec<u8>,
+    answer: Vec<u8>,
 }
 
 fn parse(text: &str) -> Result<Vec<Sample>> {
@@ -74,11 +71,16 @@ fn parse(text: &str) -> Result<Vec<Sample>> {
         der.extend(field(key_len)?);
         let digest = field(32)?;
         field(ct_len)?;
-        field(840)?;
+        let xof_01 = field(XOF_BYTES)?;
         if row.next().is_some() {
             return Err("extra ML-KEM field".into());
         }
-        samples.push(Sample { set, der, digest });
+        samples.push(Sample {
+            set,
+            der,
+            digest,
+            xof_01,
+        });
     }
     if lines.next().is_some() {
         return Err("extra ML-KEM row".into());
@@ -86,23 +88,42 @@ fn parse(text: &str) -> Result<Vec<Sample>> {
     Ok(samples)
 }
 
-fn supported(bytes: &[u8]) -> Result<&str> {
-    let line = std::str::from_utf8(bytes)?
-        .strip_suffix('\n')
-        .ok_or("missing version LF")?;
-    let mut words = line.split_ascii_whitespace();
-    if words.next() != Some("OpenSSL") || !line.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
-        return Err("expected an OpenSSL version line".into());
+fn matrix(text: &str, samples: &[Sample]) -> Result<Vec<Stream>> {
+    if text.len() != MATRIX_SIZE || !text.ends_with('\n') || samples.len() != ROWS.len() {
+        return Err("unexpected ML-KEM matrix fixture size, terminator or key count".into());
     }
-    let version = words.next().ok_or("missing OpenSSL version")?;
-    let mut parts = version.split('.');
-    let mut number =
-        || -> Result<u32> { Ok(parts.next().ok_or("missing version component")?.parse()?) };
-    let release = (number()?, number()?, number()?);
-    if parts.next().is_some() || release < (3, 5, 0) {
-        return Err("ML-KEM replay requires OpenSSL 3.5 or later".into());
+    let mut lines = text.split_terminator('\n');
+    let mut streams = Vec::with_capacity(29);
+    for (sample, k) in samples.iter().zip([2_u8, 3, 4]) {
+        // The fixed DER encoding ends with ek, whose final 32 bytes are rho.
+        let rho = sample.der.last_chunk::<32>().ok_or("missing public seed")?;
+        for i in 0..k {
+            for j in 0..k {
+                let coordinate = format!("{} {i} {j}", sample.set);
+                let digits = lines
+                    .next()
+                    .and_then(|line| line.strip_prefix(coordinate.as_str()))
+                    .and_then(|tail| tail.strip_prefix(' '))
+                    .ok_or_else(|| format!("expected ML-KEM matrix row {coordinate}"))?;
+                let answer = hex(digits, XOF_BYTES)?;
+                if (i, j) == (0, 1) && answer != sample.xof_01 {
+                    return Err(format!("inconsistent ML-KEM matrix row {coordinate}").into());
+                }
+                let mut input = Vec::with_capacity(34);
+                input.extend_from_slice(rho);
+                input.extend([i, j]);
+                streams.push(Stream {
+                    coordinate,
+                    input,
+                    answer,
+                });
+            }
+        }
     }
-    Ok(version)
+    if lines.next().is_some() {
+        return Err("extra ML-KEM matrix row".into());
+    }
+    Ok(streams)
 }
 
 fn check(code: Option<i32>, bytes: &[u8], expected: Option<&[u8]>) -> Result<()> {
@@ -180,18 +201,12 @@ impl OpenSsl {
 pub(super) fn run() -> Result<()> {
     policy::check_vectors(Path::new("."))?;
     crate::interop::exact_test("poly::mlkem::spki::tests::frozen_public_keys")?;
-    let mut text = String::new();
-    File::open(FILE)?
-        .take(u64::try_from(SIZE + 1)?)
-        .read_to_string(&mut text)?;
-    let samples = parse(&text)?;
+    crate::interop::exact_test("poly::mlkem::exchange::public::tests::complete_public_inputs")?;
+    let samples = parse(&read_fixture(FILE, SIZE)?)?;
+    let streams = matrix(&read_fixture(MATRIX_FILE, MATRIX_SIZE)?, &samples)?;
     let dir = Scratch::new()?;
     let tool = OpenSsl {
-        binary: match env::var_os("OPENSSL_DIR") {
-            Some(root) if root.is_empty() => return Err("empty OPENSSL_DIR".into()),
-            Some(root) => PathBuf::from(root).join("bin/openssl"),
-            None => PathBuf::from("openssl"),
-        },
+        binary: binary()?,
         input: dir.path().join("input"),
     };
     let output = tool.invoke(&["version"], &[], None)?;
@@ -200,9 +215,18 @@ pub(super) fn run() -> Result<()> {
         tool.replay(sample)
             .map_err(|e| format!("ML-KEM-{}: {e}", sample.set))?;
     }
+    for stream in &streams {
+        tool.invoke(
+            &["dgst", "-shake128", "-xoflen", "840", "-binary"],
+            &stream.input,
+            Some(&stream.answer),
+        )
+        .map_err(|e| format!("ML-KEM matrix {}: {e}", stream.coordinate))?;
+    }
     writeln!(
         io::stdout().lock(),
-        "OpenSSL {version}: ML-KEM-512/768/1024 public checks, DER and H(ek) passed"
+        "OpenSSL {version}: ML-KEM-512/768/1024 public checks, DER and H(ek) passed, {} SHAKE128 matrix streams matched",
+        streams.len()
     )?;
     Ok(())
 }
@@ -212,6 +236,7 @@ mod tests {
     use super::*;
 
     const FIXTURE: &str = include_str!("../../tests/vectors/mlkem-exchange.txt");
+    const MATRIX: &str = include_str!("../../tests/vectors/mlkem-matrix.txt");
 
     #[test]
     fn frozen_rows_are_strict() -> Result<()> {
@@ -237,6 +262,68 @@ mod tests {
         ] {
             assert!(parse(&bad).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn matrix_rows_are_strict() -> Result<()> {
+        let samples = parse(FIXTURE)?;
+        assert!(matrix(MATRIX, &[]).is_err());
+        for bad in [
+            MATRIX.trim_end().to_owned(),
+            format!("{MATRIX}\n"),
+            MATRIX.replacen("512 0 0", "768 0 0", 1),
+            MATRIX.replacen("512 1 0", "512 0 1", 1),
+            MATRIX.replacen("768 2 2", "768 3 2", 1),
+            MATRIX.replacen("1024 3 3", "1024 3 4", 1),
+            MATRIX.replacen("512 0 0", "512\t0 0", 1),
+            MATRIX.replacen("512 0 0 3", "512 0 0  ", 1),
+            MATRIX.replacen('a', "A", 1),
+            MATRIX.replacen('0', "x", 1),
+            MATRIX.replacen('\n', " ", 1),
+            // Valid hex, wrong bytes for the existing (0, 1) exchange sample.
+            MATRIX.replacen("512 0 1 5", "512 0 1 4", 1),
+        ] {
+            assert!(matrix(&bad, &samples).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn matrix_inputs_and_answers() -> Result<()> {
+        let streams = matrix(MATRIX, &parse(FIXTURE)?)?;
+        assert_eq!(streams.len(), 29);
+        // Independent byte offsets in the frozen keys and asymmetric indices.
+        for (offset, label, input) in [
+            (
+                1,
+                "512 0 1",
+                "7c2b3bee3849055ef5b6a218fb4b5c3daa219450c416978f6a8afa83ddc2a1550001",
+            ),
+            (
+                11,
+                "768 2 1",
+                "5ef062a2527e75dee7338c7c632f9018df235451b7ebe513f31e32201d6a7c7e0201",
+            ),
+            (
+                28,
+                "1024 3 3",
+                "26efc0209495b788cfd1b94ca35744eabd08ac7f71db4c17c6c29dc640da03000303",
+            ),
+        ] {
+            let stream = streams.get(offset).ok_or("missing matrix row")?;
+            assert_eq!(stream.coordinate, label);
+            assert_eq!(stream.input, hex(input, 34)?);
+            assert_eq!(stream.answer.len(), 840);
+        }
+        let last = &streams.last().ok_or("missing last answer")?.answer;
+        assert_eq!(last.last_chunk::<4>(), Some(&[0x82, 0x4c, 0xe5, 0x53]));
+        let mut changed = last.clone();
+        *changed.last_mut().ok_or("empty XOF")? ^= 1;
+        assert!(check(Some(0), &changed, Some(last)).is_err());
+        let swapped = &streams.get(2).ok_or("missing (1, 0)")?.answer;
+        let expected = &streams.get(1).ok_or("missing (0, 1)")?.answer;
+        assert!(check(Some(0), swapped, Some(expected)).is_err());
         Ok(())
     }
 

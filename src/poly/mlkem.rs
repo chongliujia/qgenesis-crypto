@@ -5,6 +5,7 @@ pub(crate) mod key;
 pub(crate) mod preflight;
 pub(crate) mod recipient;
 mod spki;
+pub(crate) mod workspace;
 
 use super::{Coefficients, Poly3329, ntt::matrix::MlKem};
 

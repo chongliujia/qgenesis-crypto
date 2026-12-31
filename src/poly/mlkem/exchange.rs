@@ -1,5 +1,7 @@
 //! FIPS 203 public data only. No encryption, decryption or secret inputs.
 
+pub(crate) mod public;
+
 use super::{MlKem, Poly3329, Width, key::EncapsulationKey};
 use crate::{
     poly::ntt::{Ntt3329, matrix::SampleError},
@@ -50,6 +52,10 @@ impl MlKem {
 }
 
 impl PreparedKey<'_> {
+    pub(super) fn set(&self) -> MlKem {
+        self.set
+    }
+
     pub(crate) fn encode_spki(&self, out: &mut [u8]) -> Option<()> {
         let header = self.set.spki_prefix()?;
         let (prefix, ek) = out.split_first_chunk_mut()?;

@@ -93,6 +93,11 @@ impl Transform {
 pub(crate) struct Ntt3329(Coefficients);
 
 impl Ntt3329 {
+    // Public coordinates in FIPS 203 order, without a second transform.
+    pub(super) fn into_coefficients(self) -> Coefficients {
+        self.0
+    }
+
     pub(crate) fn forward(poly: &Poly3329) -> Self {
         let mut out = *poly.coefficients();
         KEM.forward(&mut out);

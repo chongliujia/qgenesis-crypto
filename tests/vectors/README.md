@@ -469,3 +469,18 @@ FORS 公钥。最终期望根直接取自原始公钥的末 16 字节。
 
 - [第二把管理公钥和两份签名](mlkem-admin.txt)沿用第 056 章的两份原文与管理用途。
   [独立复核](mlkem-admin.md)分别验证新旧公钥与对应签名，交叉配对必须拒绝。
+
+## Chapter 068　公开矩阵的完整转置
+
+- [mlkem-matrix.txt](mlkem-matrix.txt) 固定三档公开公钥对应的 29 份 SHAKE128 字节流。
+  [来源、顺序与复算](mlkem-matrix.md)记录独立的 OpenSSL 命令与两个文件的摘要。
+
+## Chapter 074–076　签名交易流和多笔回执
+
+- [七份合成交易](transfer-history.txt)共用一把 ML-DSA-65 公钥。独立的
+  [生成记录、摘要与复核方法](transfer-history.md)涵盖三笔转账和四种业务拒绝。
+
+## Chapter 080　离线文件分块验签
+
+- [五份分离签名](document-signatures.txt)使用纯 ML-DSA 和 SLH-DSA，覆盖空文件和
+  1,048,583 字节原文。见[来源、文件构造与两种复核方法](document-signatures.md)。

@@ -1,6 +1,6 @@
 //! FIPS 204 Algorithms 3 and 8, pure mode, public inputs only.
 
-use super::{Absorber, MlDsa, PublicKey, SignatureParts};
+use super::{Absorber, MlDsa, PublicKey, SignatureParts, squeeze64};
 use crate::poly::Poly8380417;
 use crate::poly::ntt::{Ntt8380417, matrix::SampleError};
 
@@ -22,6 +22,13 @@ impl From<SampleError> for VerifyError {
     }
 }
 
+/// Incomplete pure verification. Only the public key and signature stay borrowed.
+pub(crate) struct Verification<'a> {
+    key: PublicKey<'a>,
+    parts: SignatureParts<'a>,
+    message: Absorber,
+}
+
 impl MlDsa {
     /// Pure, byte-aligned verification. Malformed inputs, including ctx over
     /// 255 bytes, are invalid. An execution error is a separate outcome.
@@ -32,26 +39,60 @@ impl MlDsa {
         ctx: &[u8],
         signature: &[u8],
     ) -> Result<bool, VerifyError> {
+        let Some(mut state) = self.start_verify(pk, ctx, signature)? else {
+            return Ok(false);
+        };
+        state.update(message)?;
+        state.finish()
+    }
+
+    /// Reject malformed public inputs before accepting any message fragments.
+    pub(crate) fn start_verify<'a>(
+        self,
+        pk: &'a [u8],
+        ctx: &[u8],
+        signature: &'a [u8],
+    ) -> Result<Option<Verification<'a>>, VerifyError> {
         let (Some(key), Some(parts)) =
             (self.decode_public_key(pk), self.decode_signature(signature))
         else {
-            return Ok(false);
+            return Ok(None);
         };
         if !parts.accepts_z_norm() {
-            return Ok(false);
+            return Ok(None);
         }
-        let Some(mu) = key.mu(ctx, message) else {
-            return Ok(false);
-        };
+        Ok(key.start_mu(ctx).map(|message| Verification {
+            key,
+            parts,
+            message,
+        }))
+    }
+}
 
-        let challenge = self.challenge_ntt(parts.challenge())?;
+impl Verification<'_> {
+    /// Absorb the next raw fragment. The caller bounds the entire message.
+    pub(crate) fn update(&mut self, message_part: &[u8]) -> Result<(), VerifyError> {
+        self.message.update(message_part);
+        Ok(())
+    }
+
+    /// Consume the only state that can produce a verdict for this byte stream.
+    pub(crate) fn finish(self) -> Result<bool, VerifyError> {
+        let Self {
+            key,
+            parts,
+            message,
+        } = self;
+        let set = parts.set;
+        let mu = squeeze64(message);
+        let challenge = set.challenge_ntt(parts.challenge())?;
         let mut hash = Absorber::shake256();
         hash.update(&mu);
         let mut encoded = [0; 192];
-        for row in 0..self.rows() {
-            let w = self.reconstruct(&key, &parts, &challenge, row)?;
+        for row in 0..set.rows() {
+            let w = set.reconstruct(&key, &parts, &challenge, row)?;
             let hints = parts.hint(row).ok_or(VerifyError::Invariant)?;
-            hash.update(self.encode_high(&w, hints, &mut encoded)?);
+            hash.update(set.encode_high(&w, hints, &mut encoded)?);
         }
         let mut digest = [0; 64];
         let expected = digest
@@ -60,7 +101,9 @@ impl MlDsa {
         hash.finalize().read(expected);
         Ok(expected == parts.challenge())
     }
+}
 
+impl MlDsa {
     fn challenge_ntt(self, seed: &[u8]) -> Result<Ntt8380417, VerifyError> {
         let mut hash = Absorber::shake256();
         hash.update(seed);
@@ -185,6 +228,10 @@ const _: Verify = MlDsa::verify;
 #[cfg(test)]
 #[path = "../../../tests/internal/mldsa_acvp.rs"]
 mod acvp;
+
+#[cfg(test)]
+#[path = "../../../tests/internal/streaming_mldsa.rs"]
+mod stream_tests;
 
 #[cfg(test)]
 #[path = "../../../tests/internal/mldsa_verify.rs"]

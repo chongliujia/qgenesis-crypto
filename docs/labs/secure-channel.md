@@ -2,7 +2,7 @@
 
 第 036 章先核对跨记录的应用消息，第 039 章再让同一笔 114 字节的合成交易经两条连接送达。
 整个实验只使用本机回环接口、一次性测试凭据和零价值的固定样本。Rust 宿主工具负责帧与状态。
-TLS、签名和 CMS 都由 OpenSSL 进程完成。核心库不接触凭据。
+TLS、签名生成和 CMS 由独立 OpenSSL 进程完成。末节另由 Rust 逐帧验签。核心库不接触凭据。
 
 ```text
 钱包    交易 114 B + ML-DSA-65 签名 3309 B → CMS 收件信封
@@ -151,3 +151,282 @@ QGENESIS
 [CMS](https://docs.openssl.org/3.5/man1/openssl-cms/)、
 [TLS 1.3](https://www.rfc-editor.org/rfc/rfc9846.html) 和
 [数据库事务](https://www.postgresql.org/docs/current/tutorial-transactions.html)。
+
+## 让连续五帧签名交易经过本机 TLS
+
+这里单独复现[第 074 章](../../specs/074-transfer-corpus.md)的公开流。
+五帧使用预先签好的合成正文。仅 TLS 终端之间有传输加密，没有额外的 CMS 收件信封。
+临时 Ed25519 证书只用来验证服务器身份。ML-DSA-65 校验在 TLS 接收之后另行执行。
+
+预装上文所列工具，保持本机 39470 和 39471 端口可用。确认 PATH 中的
+`openssl` 和 `OPENSSL_DIR/bin/openssl` 指向同一套兼容安装。
+[客户端选项](https://docs.openssl.org/3.5/man1/openssl-s_client/) `-max_send_frag 1024`
+把发送分片的上限设为 1,024 字节。它不设置 TCP 段长，也不代表测得的 MTU。
+先验证错误主机名确实失败。第二条成功的 TLS 连接由发送方主动少写最后一个字节，
+两端仍须正常退出。接收命令只能对第一份完整数据输出汇总。
+
+```bash
+bash <<'QGTRANSFERTLS'
+set -euo pipefail
+umask 077
+unset SSLKEYLOGFILE
+export CARGO_NET_OFFLINE=true
+work=$(mktemp -d)
+server=""
+cleanup_transfer_lab() {
+  if [ -n "$server" ]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+  fi
+  for file in "$work"/*; do
+    if [ -e "$file" ]; then unlink "$file"; fi
+  done
+  rmdir "$work"
+}
+trap cleanup_transfer_lab EXIT
+cargo xtask transfer send >"$work/good"
+test "$(wc -c <"$work/good")" -eq 17135
+head -c 17134 "$work/good" >"$work/short"
+openssl req -new -x509 -quiet -newkey ed25519 -noenc -days 1 -subj /CN=localhost \
+  -addext 'subjectAltName=DNS:localhost' -keyout "$work/key.pem" -out "$work/site.pem"
+mkfifo "$work/control"
+exec 3<>"$work/control"
+transfer_client() {
+  timeout 10s openssl s_client -brief -no_ign_eof -nocommands -max_send_frag 1024 \
+    -connect "$address" -servername localhost -verify_hostname "$1" -verify_return_error \
+    -CAfile "$work/site.pem" -no-CApath -no-CAstore -tls1_3 \
+    -groups X25519MLKEM768 -ciphersuites TLS_AES_256_GCM_SHA384
+}
+for delivery in good short; do
+  address=127.0.0.1:39470
+  count=2
+  if [ "$delivery" = short ]; then address=127.0.0.1:39471; count=1; fi
+  timeout 25s openssl s_server -quiet -ign_eof -accept "$address" -naccept "$count" \
+    -cert "$work/site.pem" -key "$work/key.pem" -num_tickets 0 -tls1_3 \
+    -groups X25519MLKEM768 -ciphersuites TLS_AES_256_GCM_SHA384 \
+    <&3 >"$work/received" 2>"$work/server.log" &
+  server=$!
+  sleep 1
+  kill -0 "$server" || { cat "$work/server.log"; exit 1; }
+  if [ "$delivery" = good ]; then
+    rc=0
+    transfer_client wrong.invalid </dev/null 2>"$work/client.log" || rc=$?
+    test "$rc" -eq 1
+    grep -F 'num=62:hostname mismatch' "$work/client.log"
+  fi
+  transfer_client localhost <"$work/$delivery" 2>"$work/client.log"
+  wait "$server"
+  server=""
+  grep -F 'Verification: OK' "$work/client.log"
+  grep -F 'Negotiated TLS1.3 group: X25519MLKEM768' "$work/client.log"
+  grep -F 'Ciphersuite: TLS_AES_256_GCM_SHA384' "$work/client.log"
+  cmp "$work/$delivery" "$work/received"
+  wc -c <"$work/received"
+  if [ "$delivery" = good ]; then
+    cargo xtask transfer receive <"$work/received"
+  else
+    rc=0
+    cargo xtask transfer receive <"$work/received" >"$work/report" 2>"$work/error" || rc=$?
+    test "$rc" -eq 1
+    test ! -s "$work/report"
+    grep -F 'UnexpectedEof' "$work/error"
+  fi
+done
+QGTRANSFERTLS
+```
+
+两个客户端均须报告证书校验通过、混合组和指定密码套件，接收文件分别与各自发送文件一致。
+17,135 字节输出三次入账、两次重复以及 `[0, 2300, 10]`。17,134 字节的最后一份签名缺一字节，
+应用必须报告 `UnexpectedEof` 且成功输出为空。这里只收发公开材料，不记录 TLS 会话秘密。
+测试在回环接口上进行，无法据此判断广域网的带宽、丢包或实际数据段数量。
+
+## 把解密后的流直接交给逐帧读端
+
+第 104 章另用本机端口 39472–39474。沿用上面的 OpenSSL 3.5.9、GNU timeout 和 Bash。
+用一个 FIFO 把服务器标准输出直接接到 `cargo xtask offline stream` 的标准输入，
+不把收到的整批交易另存为中间文件。发送端只提供冻结样本，最后一次将第 5 帧签名最后的
+`1d` 改为 `1c`。完整批次、截短批次和等长改动分别建连。只有完整批次可产生成功汇总。
+发送端须关闭连接，读端仍要检查整批结束。脚本要求可信静止工作树，运行期间不要修改源码。
+
+```bash
+bash <<'QGSTREAMTLS'
+set -euo pipefail
+umask 077
+unset SSLKEYLOGFILE
+export CARGO_NET_OFFLINE=true
+work=$(mktemp -d)
+server=""
+receiver=""
+cleanup_stream_lab() {
+  for child in "$server" "$receiver"; do
+    if [ -n "$child" ]; then
+      kill "$child" 2>/dev/null || true
+      wait "$child" 2>/dev/null || true
+    fi
+  done
+  for file in "$work"/*; do
+    if [ -e "$file" ]; then unlink "$file"; fi
+  done
+  rmdir "$work"
+}
+trap cleanup_stream_lab EXIT
+openssl version
+cargo xtask transfer send >"$work/good"
+test "$(wc -c <"$work/good")" -eq 17135
+head -c 17134 "$work/good" >"$work/length"
+{ cat "$work/length"; printf '\034'; } >"$work/signature"
+printf '%s\n' 'frames=5 applied=3 duplicates=2 state=[0, 2300, 10]' >"$work/expected"
+openssl req -new -x509 -quiet -newkey ed25519 -noenc -days 1 -subj /CN=localhost \
+  -addext 'subjectAltName=DNS:localhost' -keyout "$work/key.pem" -out "$work/site.pem"
+mkfifo "$work/control" "$work/input"
+exec 3<>"$work/control"
+port=39472
+for delivery in good length signature; do
+  address=127.0.0.1:$port
+  port=$((port+1))
+  timeout 90s cargo xtask offline stream 3>&- <"$work/input" >"$work/result" 2>"$work/err" &
+  receiver=$!
+  timeout 75s openssl s_server -quiet -ign_eof -accept "$address" -naccept 1 \
+    -cert "$work/site.pem" -key "$work/key.pem" -num_tickets 0 -tls1_3 \
+    -groups X25519MLKEM768 -ciphersuites TLS_AES_256_GCM_SHA384 \
+    <&3 >"$work/input" 2>"$work/server.log" &
+  server=$!
+  sleep 1
+  kill -0 "$server" || { cat "$work/server.log"; exit 1; }
+  timeout 60s openssl s_client -brief -no_ign_eof -nocommands -max_send_frag 1024 \
+    -connect "$address" -servername localhost -verify_hostname localhost -verify_return_error \
+    -CAfile "$work/site.pem" -no-CApath -no-CAstore -tls1_3 \
+    -groups X25519MLKEM768 -ciphersuites TLS_AES_256_GCM_SHA384 \
+    <"$work/$delivery" 2>"$work/client.log"
+  wait "$server"
+  server=""
+  rc=0
+  wait "$receiver" || rc=$?
+  receiver=""
+  printf '%s  ' "$delivery"
+  wc -c <"$work/$delivery"
+  grep -F 'Verification: OK' "$work/client.log"
+  grep -F 'Negotiated TLS1.3 group: X25519MLKEM768' "$work/client.log"
+  grep -F 'Ciphersuite: TLS_AES_256_GCM_SHA384' "$work/client.log"
+  if [ "$delivery" = good ]; then
+    test "$rc" -eq 0 || { cat "$work/err"; exit 1; }
+    cmp "$work/result" "$work/expected"
+    cat "$work/result"
+  else
+    test "$rc" -eq 1
+    test ! -s "$work/result"
+    grep -Fx "Error: \"stream replay: expected ok, got $delivery\"" "$work/err"
+  fi
+done
+QGSTREAMTLS
+```
+
+这里检查的是本机进程、连接和应用层的不同结果。TLS 服务器没有要求客户端证书。
+服务器端的样本验签使用独立预置的 ML-DSA-65 公钥。接收过程中只要某个进程失败、
+诊断不匹配或超时，就不能按一次成功交付处理。运行时需另管临时文件、子进程和阻塞时间。
+脚本既不测量实际 TCP 段长，也没有执行生产授权或持久化转账。
+
+## 用同一条 TLS 连接分两批发送和确认
+
+[第 106 章](../../specs/106-transfer-session.md)仍用上面的五帧。先发序号 7、8 两笔，
+共 6,854 字节。客户端收到并逐字节核对 A 回执后，才送出其余 10,281 字节。
+其中序号 7 和 8 是重试，只有序号 9 首次入账。收到 B 回执时，客户端的写端仍保持打开。
+
+在仓库根目录运行，保持源码静止。沿用上节工具和临时证书要求，留出本机端口 39476。
+只启动一个客户端，服务器只接收一次连接。服务器用 `input` 把解密后的字节交给 Rust，
+用 `answer` 把回执送回同一连接。客户端通过描述符 4 写入，通过描述符 5 读取。
+接收命令会编译测试程序。脚本给每次读取回执预留 75 秒，Rust 测试子进程自身另限 30 秒。
+默认使用内存账本。若先在当前终端执行 `export QG_SESSION_MODE=durable`，同一脚本会走
+[第 108 章](../../specs/108-durable-session.md)的临时文件和重启复核流程。完成后执行 `unset QG_SESSION_MODE`。
+
+```bash
+bash <<'QGSESSIONTLS'
+set -euo pipefail
+mode=${QG_SESSION_MODE-receive}
+case "$mode" in
+  receive|durable) ;;
+  *) exit 2 ;;
+esac
+umask 077
+unset SSLKEYLOGFILE
+export CARGO_NET_OFFLINE=true
+work=$(mktemp -d)
+server="" receiver="" client=""
+cleanup_session_lab() {
+  for child in "$client" "$server" "$receiver"; do
+    if [ -n "$child" ]; then
+      kill "$child" 2>/dev/null || true
+      wait "$child" 2>/dev/null || true
+    fi
+  done
+  for file in "$work"/*; do
+    if [ -e "$file" ]; then unlink "$file"; fi
+  done
+  rmdir "$work"
+}
+trap cleanup_session_lab EXIT
+run_session_lab() {
+  timeout -k 5s 90s cargo xtask transfer send >"$work/frames"
+  test "$(wc -c <"$work/frames")" -eq 17135
+  printf '%s\n' 'QG106 A applied=2 duplicates=0 state=[500, 1800, 9]' >"$work/A"
+  printf '%s\n' 'QG106 B applied=1 duplicates=2 state=[0, 2300, 10]' >"$work/B"
+  timeout 15s openssl req -new -x509 -quiet -newkey ed25519 -noenc -days 1 -subj /CN=localhost \
+    -addext 'subjectAltName=DNS:localhost' -keyout "$work/key.pem" -out "$work/site.pem"
+
+  address=127.0.0.1:39476
+  mkfifo "$work/input" "$work/answer" "$work/send" "$work/read"
+  timeout -k 5s 110s cargo xtask session "$mode" <"$work/input" >"$work/answer" &
+  receiver=$!
+  timeout -k 5s 105s openssl s_server -quiet -ign_eof -accept "$address" -naccept 1 \
+    -cert "$work/site.pem" -key "$work/key.pem" -num_tickets 0 -tls1_3 \
+    -groups X25519MLKEM768 -ciphersuites TLS_AES_256_GCM_SHA384 \
+    <>"$work/answer" >"$work/input" &
+  server=$!
+  sleep 1
+  kill -0 "$server"
+  timeout -k 5s 95s openssl s_client -brief -no_ign_eof -nocommands -max_send_frag 1024 \
+    -connect "$address" -servername localhost -verify_hostname localhost -verify_return_error \
+    -CAfile "$work/site.pem" -no-CApath -no-CAstore -tls1_3 \
+    -groups X25519MLKEM768 -ciphersuites TLS_AES_256_GCM_SHA384 \
+    <"$work/send" >"$work/read" 2>"$work/client.log" &
+  client=$!
+  exec 4>"$work/send" 5<"$work/read"
+  read_receipt() {
+    local size
+    size=$(wc -c <"$work/$1")
+    timeout 75s dd bs=1 count="$((size))" <&5 >"$work/$1.got" 2>"$work/dd.log"
+    cmp "$work/$1" "$work/$1.got"
+  }
+  head -c 6854 "$work/frames" >&4
+  read_receipt A
+  tail -c 10281 "$work/frames" >&4
+  read_receipt B
+  exec 4>&-
+  timeout 10s head -c 1 <&5 >"$work/end"
+  test ! -s "$work/end"
+  exec 5<&-
+  wait "$client"
+  client=""
+  wait "$server"
+  server=""
+  wait "$receiver"
+  receiver=""
+  grep -Fx 'Protocol version: TLSv1.3' "$work/client.log"
+  grep -Fx 'Verification: OK' "$work/client.log"
+  grep -Fx 'Negotiated TLS1.3 group: X25519MLKEM768' "$work/client.log"
+  grep -Fx 'Ciphersuite: TLS_AES_256_GCM_SHA384' "$work/client.log"
+  cat "$work/A.got" "$work/B.got"
+}
+run_session_lab </dev/null
+QGSESSIONTLS
+```
+
+客户端应报告 TLS 1.3、证书校验通过、指定混合组和密码套件。脚本最后打印两行实际回执。
+A 回执含换行共 52 字节，B 回执共 51 字节。只要 A 回执缺失或内容不符，客户端就停止发送。
+两次比较均通过后才关闭写端，并检查多余输出和三个进程的退出状态。任何一步失败都不能认定
+本次会话成功。可在脚本副本中把预期 A 行的 `applied=2` 改为 `applied=9`，核对第一次
+`cmp` 就会失败，B 批不会发出。
+
+这里的分界由双方预置的帧数决定，与 TCP 分段、TLS 记录边界和连接关闭无关。
+TLS 只验证服务器身份，交易按预置的 ML-DSA-65 公钥逐笔验签。两行回执只报告本次会话中
+的合成账本结果。两种模式下都不能用回执证明真实款项已持久化或在下次命令中恢复这份账本。

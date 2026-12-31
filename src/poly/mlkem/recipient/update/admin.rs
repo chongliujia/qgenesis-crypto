@@ -1,6 +1,9 @@
 //! Independently provisioned directory authority. Its route, algorithm and
 //! permitted actions stay fixed when the administrator changes keys.
 
+pub(crate) mod pair;
+pub(crate) mod snapshot;
+
 use super::{CONTEXT, Change, Error, Slot};
 use crate::{
     poly::mlkem::recipient::Route,

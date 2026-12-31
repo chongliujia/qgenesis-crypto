@@ -82,7 +82,7 @@ fn collect(root: &Path, dir: &Path, remaining: &mut usize, files: &mut Vec<Strin
     Ok(())
 }
 
-fn snapshot(root: &Path) -> Result<Vec<u8>> {
+pub(crate) fn snapshot(root: &Path) -> Result<Vec<u8>> {
     // Check intermediate directories before inspecting their children.
     for parent in [".cargo", "xtask"] {
         directory(&root.join(parent))?;

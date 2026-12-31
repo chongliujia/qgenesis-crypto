@@ -40,6 +40,7 @@ change 与 rotate 只供受信管理方在本地执行。沿用 K41 的预期代
 普通验签槽不自动保存历史，调用方责任仍按 K41.1。管理槽无堆分配、I/O、秘密、Clone 或 Copy。
 
 管理配置、撤销、最高时间和退役历史必须由宿主独立保护和恢复，不包含在收件人的 QGS1 中。
+管理员快照按 [063](063-administrator-snapshot.md) 核对。同步持久化两类记录时见[联合恢复](064-paired-recovery.md)。
 不能从旧配置重新构造管理员以清除历史。跨设备撤销、权限配置的一致性与管理员身份验证
 由应用负责。测试使用独立的两份[公开验签材料](../tests/vectors/mlkem-admin.md)。
 在仓库根目录运行 `cargo test --frozen --lib poly::mlkem::recipient::update` 和优化版本。

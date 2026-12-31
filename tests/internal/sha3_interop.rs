@@ -9,6 +9,42 @@ type Check<T> = Result<T, &'static str>;
 const VECTORS: &str = include_str!("../vectors/sha3-256-interop.txt");
 const MAX: usize = 273 + 137 * 99;
 
+#[test]
+fn typed_call_example() -> Check<()> {
+    // Frozen row 238 is exactly three bytes, with no trailing newline.
+    let digest: fn(&[u8]) -> [u8; 32] = sha3_256;
+    let expected = decode_hex("3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532")?;
+    assert_eq!(digest(b"abc"), expected);
+    Ok(())
+}
+
+#[test]
+fn borrowed_subslices() -> Check<()> {
+    let mut original = [0; MAX];
+    let mut packet = [0; MAX + 8 + 1];
+    for (index, line) in rows(VECTORS)?.enumerate() {
+        let (message, expected) = record(line, &mut original)?;
+        for offset in 1..=8 {
+            // Both outer slices are nonempty, even for the longest message.
+            let (prefix, rest) = packet.split_at_mut(offset);
+            let (body, suffix) = rest.split_at_mut(message.len());
+            prefix.fill(0xa5);
+            body.copy_from_slice(message);
+            suffix.fill(0x5a);
+            assert_eq!(
+                sha3_256(body),
+                expected,
+                "row {}, offset {offset}",
+                index + 1
+            );
+            assert_eq!(body, message);
+            assert!(prefix.iter().all(|&b| b == 0xa5));
+            assert!(suffix.iter().all(|&b| b == 0x5a));
+        }
+    }
+    Ok(())
+}
+
 fn rows(text: &str) -> Check<core::str::Split<'_, char>> {
     let rows = text
         .strip_suffix('\n')

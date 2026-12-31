@@ -10,7 +10,7 @@ use crate::poly::mlkem::recipient::{
 use std::{
     env, format, fs,
     io::{self, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process,
     vec::Vec,
 };
@@ -22,7 +22,10 @@ pub(super) const ROUTE: Route<'static> = Route {
 };
 const MAX: usize = 851; // R55.1, both labels 255 bytes and all 8 retired hashes.
 
-pub(super) struct Copies(PathBuf);
+pub(super) struct Copies {
+    dir: PathBuf,
+    owner: bool,
+}
 
 impl Copies {
     pub(super) fn new() -> io::Result<Self> {
@@ -34,7 +37,7 @@ impl Copies {
         for i in 0..128 {
             let dir = parent.join(format!("qg-recovery-{}-{i}", process::id()));
             match builder.create(&dir) {
-                Ok(()) => return Ok(Self(dir)),
+                Ok(()) => return Ok(Self { dir, owner: true }),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
             }
@@ -42,15 +45,36 @@ impl Copies {
         Err(io::Error::other("no exclusive temporary directory"))
     }
 
+    pub(super) fn path(&self) -> &Path {
+        &self.dir
+    }
+
+    // Only the process which created the test directory may remove it.
+    pub(super) fn child() -> io::Result<Self> {
+        let dir = env::current_dir()?.canonicalize()?;
+        let parent = env::temp_dir().canonicalize()?;
+        let label = dir.file_name().and_then(|name| name.to_str());
+        let valid = label
+            .and_then(|name| name.strip_prefix("qg-recovery-"))
+            .and_then(|suffix| suffix.split_once('-'))
+            .is_some_and(|(pid, index)| {
+                pid.parse::<u32>().is_ok() && index.parse::<u8>().is_ok_and(|n| n < 128)
+            });
+        if dir.parent() != Some(&parent) || !valid {
+            return Err(io::Error::other("expected an isolated recovery directory"));
+        }
+        Ok(Self { dir, owner: false })
+    }
+
     pub(super) fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        let mut file = fs::File::create(self.0.join(name))?;
+        let mut file = fs::File::create(self.dir.join(name))?;
         file.write_all(bytes)?;
         file.sync_all()
     }
 
     pub(super) fn read(&self, name: &str) -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        let file = match fs::File::open(self.0.join(name)) {
+        let file = match fs::File::open(self.dir.join(name)) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(bytes),
             Err(e) => return Err(e),
@@ -72,10 +96,13 @@ impl Copies {
 
 impl Drop for Copies {
     fn drop(&mut self) {
-        for name in ["a", "b"] {
-            let _ = fs::remove_file(self.0.join(name));
+        if !self.owner {
+            return;
         }
-        let _ = fs::remove_dir(&self.0);
+        for name in ["a", "b"] {
+            let _ = fs::remove_file(self.dir.join(name));
+        }
+        let _ = fs::remove_dir(&self.dir);
     }
 }
 
@@ -167,7 +194,7 @@ fn damaged_commit_never_falls_back() -> io::Result<()> {
         assert_eq!(copies.restart(&committed)?.err(), Some(RecoveryError));
     }
     assert_eq!(copies.read("a")?.len(), MAX + 1);
-    fs::remove_file(copies.0.join("a"))?;
+    fs::remove_file(copies.path().join("a"))?;
     assert_eq!(copies.restart(&committed)?.err(), Some(RecoveryError));
     assert_eq!(copies.read("b")?, active.as_bytes());
     Ok(())

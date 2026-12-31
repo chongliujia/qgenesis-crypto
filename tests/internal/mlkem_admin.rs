@@ -235,3 +235,9 @@ fn bounded_admin_history() -> Check {
     assert_eq!(admin.change(9, Action::Revoke), Ok(()));
     Ok(())
 }
+
+#[path = "mlkem_admin_snapshot.rs"]
+mod snapshot;
+
+#[path = "mlkem_admin_pair.rs"]
+mod pair;

@@ -25,6 +25,9 @@ pub(crate) const VECTORS: &[&str] = &[
     "tests/vectors/mlkem-check.txt",
     "tests/vectors/mlkem-updates.txt",
     "tests/vectors/mlkem-admin.txt",
+    "tests/vectors/mlkem-matrix.txt",
+    "tests/vectors/transfer-history.txt",
+    "tests/vectors/document-signatures.txt",
 ];
 
 pub(crate) fn sha256_command() -> Command {
